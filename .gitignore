@@ -1,0 +1,36 @@
+# Machine-specific settings and generated output
+.idea/
+.vscode/
+*.iml
+**/local.properties
+**/.gradle/
+**/.kotlin/
+**/build/
+**/target/
+**/out/
+**/node_modules/
+.local-db-smoke/
+*.log
+*.tmp
+Thumbs.db
+.DS_Store
+
+# Credentials, signing material and local environment overrides
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+**/service-account*.json
+**/credentials*.json
+
+# Runtime exports and distributable builds are not source
+*.apk
+*.aab
+*.hprof
+*.dump
+*.backup

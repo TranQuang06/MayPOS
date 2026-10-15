@@ -1,0 +1,9 @@
+{
+  "supabaseUrl": "https://lotjzhpkjjegffhrqvbw.supabase.co",
+  "publishableKey": "sb_publishable_E4HGZSsQB2srbunmg9z66g_YI8rU8us",
+  "accounts": {
+    "pos": "thungan@gmail.com",
+    "kitchen": "bep@gmail.com",
+    "admin": "quantri@gmail.com"
+  }
+}
