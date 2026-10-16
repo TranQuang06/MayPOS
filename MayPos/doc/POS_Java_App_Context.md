@@ -10,6 +10,13 @@ Java POS tại `MayPos/java-pos` và Android tại `MayPos/android-kitchen` đã
 
 Đề tài POS F&B tự phục vụ với loa/thẻ rung; một quầy/một POS/một Android bếp, dự kiến3–5 thẻ ở tương lai. Quyết định người dùng mới nhất và migration/API thực là nguồn ưu tiên; MayPos/doc và [root doc](../../doc/README.md) cập nhật đồng bộ, hạn chế cũ không sửa root đã hết hiệu lực. Root giữ bối cảnh học thuật/phần cứng tương lai, không duy trì kiến trúc DB thiết bị cũ. Đề cương được nguồn nhắc, không tuyên bố đã đọc trực tiếp `.docx`; thông số chưa đo không viết như thực nghiệm.
 
+Với giao diện, đọc [file03 §8–9](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-maypos-sáng-xanh-ngọc)
+như hợp đồng thiết kế: §8.2 là bảng token chung duy nhất, §8.3 tách nền tảng,
+§9 là đặc tả Kitchen và so sánh KDS có nguồn. Yêu cầu người dùng mới nhất và
+nghiệp vụ/API thật ưu tiên hơn mẫu UI bên ngoài; source cho biết hiện thực đã có,
+[file05](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md) cho biết điều đã quan sát. Thiết kế
+hoặc source không tự thành bằng chứng cài APK/Realtime/lifecycle PASS.
+
 ## 3. Kiến trúc chạy giai đoạn này
 
 Java UI→Supabase Auth/PostgREST/RPC, Android→Auth/projection/receive/done. Supabase database menu/đơn/bếp, Postgres Changes progress→hai app. ServerPos là vai trò Java, không thêm local HTTP server/PostgreSQL password/JDBC/MySQL/SQLite/Room/offline DB. No MQTT/COM/TFT/RF runtime prerequisite. Payment/complete không thẻ gate; ma_the NULL, no fake hardware.
@@ -22,7 +29,34 @@ Chạy IntelliJ: mở/import `MayPos/java-pos` như Maven project, dùng JDK21 v
 
 Chạy Android Studio: mở `MayPos/android-kitchen`, cài Android SDK Platform35, chọn Gradle JDK17 hoặc21 và sync project; hướng dẫn build/run/cấu hình ở [Android README](../android-kitchen/README.md). Emulator quan sát Android16/API36 không thay compile/target35 hoặc min26. Người vận hành nhập mật khẩu `bep@gmail.com` trực tiếp tại UI, không gửi chat/repo/log; không dùng service_role/database password. Phiên Auth chỉ RAM, restart cần đăng nhập lại.
 
-Android source: `MainActivity.kt` nối lifecycle/Compose; `ui/KitchenApp.kt` dựng login, điện thoại tab/tablet từ840dp hai cột; `ui/KitchenViewModel.kt` giữ StateFlow, pending theo mã đơn, session/version/foreground guards, coalesced snapshots và full ready-frame auto receive. `data/KitchenModels.kt` chứa `KitchenItem`, `KitchenOrder`, `KitchenProgress`, không tiền; `data/KitchenRepository.kt` giữ Auth/REST/RPC/Realtime; `config/KitchenConfig.kt` đọc public assets. Làm xong có xác nhận; Refresh REST độc lập trạng thái live. Không Room/DB local/thẻ/MQTT; Auth RAM-only, SDK log NONE.
+Android source map chỉ rõ file và ranh giới trách nhiệm. Renderer đã được triển khai;
+bằng chứng build/device smoke và giới hạn ở [file05 §12](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#12-thiết-kế-lại-ui-android-bếp-theo-theme-chung).
+Các đường dẫn tương đối từ `MayPos/doc`:
+
+| Source / điểm vào | Trách nhiệm |
+|---|---|
+| [`MainActivity.kt`](../android-kitchen/app/src/main/java/vn/maypos/kitchen/MainActivity.kt) | Nối Activity lifecycle và Compose; giữ edge-to-edge, không nhét API hoặc state đơn vào Activity |
+| [`ui/KitchenApp.kt`](../android-kitchen/app/src/main/java/vn/maypos/kitchen/ui/KitchenApp.kt) — `KitchenApp` | Collect state theo lifecycle, nối callback ViewModel với renderer; không tạo repository/session thứ hai |
+| [`ui/KitchenTheme.kt`](../android-kitchen/app/src/main/java/vn/maypos/kitchen/ui/KitchenTheme.kt) — `KitchenTheme`, `KitchenColors` | Theme light cố định, native SansSerif, token/type/shape từ file03 §8.2; không dynamic wallpaper palette |
+| [`ui/KitchenApp.kt`](../android-kitchen/app/src/main/java/vn/maypos/kitchen/ui/KitchenApp.kt) — `KitchenScreen(state, callbacks)` | Renderer stateless đối với nghiệp vụ: login/header/account menu/board/lane/ticket/dialog từ state, phát ý định qua callbacks. Tab/chữ nhập/dialog có thể dùng state UI cục bộ; không tự gọi RPC/Auth, tạo mốc nhận/xong hoặc sửa projection |
+| [`ui/KitchenViewModel.kt`](../android-kitchen/app/src/main/java/vn/maypos/kitchen/ui/KitchenViewModel.kt) | StateFlow, phiên/pending theo đơn, session/version/foreground guards, coalesced snapshots, full-snapshot ready-frame auto receive; không đổi semantics vì thay lazy layout |
+| [`data/KitchenModels.kt`](../android-kitchen/app/src/main/java/vn/maypos/kitchen/data/KitchenModels.kt) | `KitchenItem`, `KitchenOrder`, `KitchenProgress`, projection không tiền |
+| [`data/KitchenRepository.kt`](../android-kitchen/app/src/main/java/vn/maypos/kitchen/data/KitchenRepository.kt) | Auth/REST/RPC/Realtime, SDK giữ Phoenix/heartbeat; không chuyển networking vào card |
+| [`config/KitchenConfig.kt`](../android-kitchen/app/src/main/java/vn/maypos/kitchen/config/KitchenConfig.kt) | Đọc public assets đã đóng vào APK; không password/service_role |
+
+Hợp đồng bố cục: dưới840dp hoặc `fontScale > 1.3` dùng tab Đang làm/Chờ giao;
+từ840dp với chữ không lớn dùng hai làn. Từng làn là lazy adaptive grid,
+min320dp/ticket (400dp khi fontScale > 1.3), một cột vừa viewport hẹp; chiều cao
+theo nội dung. Giữ safeDrawing/IME/rotation, tên/note đầy đủ và touch target48dp,
+CTA Làm xong48dp; mã18sp, tên16sp/line22sp, lượng20sp, metadata12sp, note14sp.
+Chân card có tổng món/số dòng, header có mốc nhận/xong thật; không áp px Java
+cho Android. Làm xong cần xác nhận; Refresh REST độc lập live badge, hiển thị
+thời điểm snapshot HTTP riêng. Ready không có done/complete CTA và nói rõ thu
+ngân hoàn tất tại POS. Không Room/DB local/thẻ/MQTT; Auth RAM-only, SDK log NONE.
+
+Renderer phát callback xác nhận ready **toàn snapshot sau một frame**, không đợi
+card lazy ngoài viewport/tab hiện ra, không nhận thủ công và không tự receive
+từ card. API/Auth/receive/done và khóa pending hiện có không thay đổi.
 
 Android lấy cấu hình public từ assets tạo khi build; sửa `MayPos/supabase/client-config.json` cần build/cài lại APK, không runtime-reload như Java. Xoay màn hình không phải process death: ViewModel giữ phiên, còn OS kết thúc process thì đăng nhập lại; background dừng Realtime/auto-receive nhưng Auth refresh RAM có thể tiếp tục. Xem [lifecycle đã hiện thực](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#7-vòng-đời-và-lỗi-tối-thiểu-của-android-đã-hiện-thực) và [checklist cần xác thực](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#10-checklist-nghiệm-thu-phần-mobile-còn-lại).
 
@@ -32,7 +66,7 @@ UI/views, services nghiệp vụ, Auth/API client, Realtime client. Không dupli
 
 ## 6. UI bán hàng
 
-Menu danh mục/ô ảnh/tên/giá, cùng món gộp qty/tăng/giảm/xóa, một note bill, tổng tạm. Nháp RAM/hủy local trước thanh toán, không cloud draft. Payment UUID stable/payload freeze, pending button disabled; server trả snapshot+total+mã đơn, paid immutable; Đơn mới ngay sau confirmed commit. Danh sách phục vụ riêng/kitchen done highlight, no card/call buttons until real integration. UI layout final khi code, không marketing/dummy connections.
+Menu danh mục/ô ảnh/tên/giá, cùng món gộp qty/tăng/giảm/xóa, một note bill, tổng tạm. Nháp RAM/hủy local trước thanh toán, không cloud draft. Payment UUID stable/payload freeze, pending button disabled; server trả snapshot+total+mã đơn, paid immutable; Đơn mới ngay sau confirmed commit. Danh sách phục vụ riêng/kitchen done highlight, no card/call buttons until real integration. Java giữ một workspace fullscreen, không resize/Esc/windowed; thiết kế chung và layout riêng tại [file03 §8](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-maypos-sáng-xanh-ngọc). Lịch sử Java11 tests/42 fullscreen smoke bằng fixture RAM tại §8.6 không chứng minh UI Android hoặc hosted RPC; không marketing/dummy connections.
 
 ## 7. Auth/admin menu
 
@@ -134,6 +168,17 @@ Project hosted/schema/roles/email confirmed đã có; public config không chứ
 
 Checked official Supabase [functions](https://supabase.com/docs/guides/database/functions),[Postgres Changes](https://supabase.com/docs/guides/realtime/postgres-changes),[API security](https://supabase.com/docs/guides/api/securing-your-api),[Kotlin intro](https://supabase.com/docs/reference/kotlin/introduction). Kotlin client community not official. References not hosted test results or version selection proof. Database artifact source is migration,not old conceptual doc.
 
+Nguồn thiết kế KDS là [Toast overview](https://dev.toasttab.com/doc/platformguide/platformKDSOverview.html),
+[Square KDS](https://squareup.com/us/en/point-of-sale/restaurants/kitchen-display-system)
+và [Lightspeed KDS 2.0](https://k-series-support.lightspeedhq.com/hc/en-us/articles/22708154090267-Using-the-Kitchen-Display-System-2-0).
+Phân tích học/không học và ảnh nguồn ở file03 §9.1; không có chứng cứ xếp hạng
+“top trending”. Các nguồn này không xác nhận hiệu năng hay kết quả chạy MayPos.
+
 ## 28. Prompt next agent
 
 > Đọc MayPos/doc và source/README hai app đã có. Kết quả hiện hành file05 §11: người dùng đã tự hoàn tất một chu kỳ UI Java xác nhận tiền → bếp tự động cập nhật → bếp làm xong → Java Đã giao món, hoàn tất. Happy path cơ bản đã chấp nhận; không yêu cầu Auth mới hoặc gửi lại RPC/lặp chu kỳ để xác minh, không gán mã đơn cũ cho báo cáo không định danh này. Java/board và giới hạn ở §8–9 là lịch sử; quyền cũ không tự POS complete không còn là thiếu bằng chứng complete của người dùng, cũng không cấp quyền ghi mới. Tiếp tục chỉ các tình huống chưa có bằng chứng theo §10: raw event/reconnect/mất mạng, vòng đời, heartbeat dài hạn, retry/duplicate, admin/history/giữ draft và phiếu Android biến mất sau complete. Giữ RPC/JWT/RLS, payment UUID snapshot, projection không tiền, ready-frame auto receive, done thủ công, Auth RAM-only/log NONE và progress-only Realtime. Snapshot HTTP Android độc lập WSS; SDK giữ Phoenix/heartbeat, guard SDK3.1.4 không engine thứ hai. Config APK đổi phải rebuild/reinstall. Không chat/repo secrets, không suy NO-SOURCE hay một happy path thành toàn dự án PASS; hardware hoãn.
+
+Với nhiệm vụ **UI bếp**, dùng [prompt file06 §7](06_Huong_Dan_Viet_Bao_Cao_Va_Prompt.md#7-prompt-tiếp-tục-ui-android-theo-hợp-đồng-thống-nhất)
+và checklist thiết kế file03 §9.5; không coi đó là lệnh chạy mọi thử nghiệm
+API/lifecycle hoặc quyền ghi hosted mới. Bằng chứng UI đợt tiếp tục phải được ghi
+riêng khi thực quan sát, không thay lịch sử/happy path đã được người dùng xác nhận.

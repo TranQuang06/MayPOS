@@ -11,9 +11,10 @@ import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
-import javafx.stage.Modality;
+import javafx.stage.Screen;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import javafx.stage.WindowEvent;
 import javafx.util.Duration;
 import javafx.util.StringConverter;
 import vn.pos.Config;
@@ -71,12 +72,18 @@ public final class PosWindow implements AutoCloseable {
     private VBox salesView;
     private VBox ordersView;
     private VBox historyView;
-    private FlowPane tiles;
+    private TilePane tiles;
+    private HBox categoryTabs;
+    private Label billCount;
+    private Label serviceSummary;
+    private Button ordersNavigation;
+    private Button managementNavigation;
+    private final Map<Node, Button> navigationButtons = new HashMap<>();
     private VBox billLines;
-    private VBox orderCards;
+    private FlowPane orderCards;
     private VBox historyRows;
     private TextField search;
-    private ComboBox<Category> category;
+    private Category selectedCategory;
     private TextArea note;
     private Label total;
     private Label billState;
@@ -89,7 +96,6 @@ public final class PosWindow implements AutoCloseable {
     private Button nextPage;
     private Label pageLabel;
     private int page;
-    private Stage adminStage;
     private SupabaseClient admin;
     private long adminEpoch;
     private VBox adminContent;
@@ -102,8 +108,7 @@ public final class PosWindow implements AutoCloseable {
         this.config = Objects.requireNonNull(config);
         client = new SupabaseClient(config);
         stage.setTitle("MayPos — Thu ngân");
-        stage.setMinWidth(1160);
-        stage.setMinHeight(720);
+        stage.setResizable(true);
         stage.setOnCloseRequest(event -> {
             if (cart.state() == Cart.State.PENDING || cart.state() == Cart.State.UNKNOWN) {
                 event.consume();
@@ -118,12 +123,25 @@ public final class PosWindow implements AutoCloseable {
     public void show() {
         showLogin();
         stage.show();
+        stage.setMaximized(true);
     }
 
-    private void install(Node root, double width, double height) {
-        Scene scene = new Scene((javafx.scene.Parent) root, width, height);
-        scene.getStylesheets().add(Objects.requireNonNull(getClass().getResource("/vn/pos/pos.css")).toExternalForm());
-        stage.setScene(scene);
+    private void install(Node root) {
+        Scene scene = stage.getScene();
+        if (scene == null) {
+            var screen = Screen.getPrimary().getVisualBounds();
+            scene = new Scene((javafx.scene.Parent) root, screen.getWidth() * 0.9, screen.getHeight() * 0.9);
+            scene.getStylesheets().add(Objects.requireNonNull(getClass().getResource("/vn/pos/pos.css")).toExternalForm());
+            stage.setScene(scene);
+        } else {
+            scene.setRoot((javafx.scene.Parent) root);
+        }
+    }
+
+    private void requestExit() {
+        WindowEvent event = new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST);
+        stage.fireEvent(event);
+        if (!event.isConsumed()) stage.close();
     }
 
     private void showLogin() {
@@ -145,9 +163,11 @@ public final class PosWindow implements AutoCloseable {
         Button login = button("Đăng nhập", "primary", () -> {});
         login.setId("login-button");
         login.setMaxWidth(Double.MAX_VALUE);
-        VBox form = new VBox(12, label("Bắt đầu bán hàng", "page-title"), field("Email", email), field("Mật khẩu", password), login, error);
+        VBox form = new VBox(12, label("Bắt đầu bán hàng", "page-title"), field("Email", email), field("Mật khẩu", password), login, error,
+                button("Thoát ứng dụng", "secondary", this::requestExit));
         form.getStyleClass().add("login-form");
         form.setMaxWidth(430);
+        form.setMaxHeight(Region.USE_PREF_SIZE);
         StackPane formArea = new StackPane(form);
         HBox.setHgrow(formArea, Priority.ALWAYS);
         HBox root = new HBox(brand, formArea);
@@ -171,7 +191,7 @@ public final class PosWindow implements AutoCloseable {
         });
         password.setOnAction(event -> login.fire());
         login.setDefaultButton(true);
-        install(root, 1200, 800);
+        install(root);
     }
 
     private boolean allowedPrimary(String email) {
@@ -183,25 +203,34 @@ public final class PosWindow implements AutoCloseable {
         shell.getStyleClass().add("app-shell");
         Label brand = label("MayPos", "nav-brand");
         Button sales = button("Bán hàng", "nav-button", () -> navigate(salesView));
-        Button orders = button("Đơn đang phục vụ", "nav-button", () -> { navigate(ordersView); refreshOrders(); });
-        Button history = button("Lịch sử", "nav-button", () -> { navigate(historyView); loadHistory(); });
-        Button management = button("Quản trị menu", "nav-button", this::openAdmin);
+        ordersNavigation = button("Đơn phục vụ", "nav-button", () -> { navigate(ordersView); refreshOrders(); });
+        Button history = button("Lịch sử đơn", "nav-button", () -> { navigate(historyView); loadHistory(); });
+        managementNavigation = button("Quản trị menu", "nav-button", this::openAdmin);
         Button reauth = button("Đăng nhập lại POS", "nav-secondary", this::reauthenticate);
         Button logout = button("Đăng xuất", "nav-secondary", this::logout);
+        Button exit = button("Thoát ứng dụng", "nav-secondary", this::requestExit);
         Region gap = new Region(); VBox.setVgrow(gap, Priority.ALWAYS);
         liveStatus = label("Trực tiếp: đang kết nối…", "live-status");
         liveStatus.setWrapText(true);
         Label account = label(client.currentEmail(), "nav-account"); account.setWrapText(true);
-        VBox navigation = new VBox(8, brand, sales, orders, history, management, gap, liveStatus, account, reauth, logout);
+        VBox navigation = new VBox(8, brand, label("Quầy thu ngân", "nav-caption"), sales, ordersNavigation, history, managementNavigation, gap, liveStatus, account, reauth, logout, exit);
         navigation.getStyleClass().add("navigation");
-        navigation.setPrefWidth(206);
+        navigation.setPrefWidth(192); navigation.setMinWidth(192); navigation.setMaxWidth(192);
         for (Node node : navigation.getChildren()) if (node instanceof Button b) b.setMaxWidth(Double.MAX_VALUE);
         shell.setLeft(navigation);
         status = label("", "status-message"); status.setId("status-message"); status.setWrapText(true);
-        BorderPane.setMargin(status, new Insets(8, 24, 12, 24)); shell.setBottom(status);
-        workspace = new StackPane(); workspace.setPadding(new Insets(24)); shell.setCenter(workspace);
-        createSales(); createOrders(); createHistory(); navigate(salesView);
-        install(shell, 1360, 860);
+        BorderPane.setMargin(status, new Insets(0, 20, 12, 20));
+        showNode(status, false);
+        status.textProperty().addListener((obs, old, value) -> showNode(status, value != null && !value.isBlank()));
+        workspace = new StackPane(); workspace.setPadding(new Insets(20));
+        BorderPane content = new BorderPane(workspace); content.setBottom(status); shell.setCenter(content);
+        createSales(); createOrders(); createHistory();
+        navigationButtons.clear();
+        navigationButtons.put(salesView, sales);
+        navigationButtons.put(ordersView, ordersNavigation);
+        navigationButtons.put(historyView, history);
+        navigate(salesView);
+        install(shell);
         renderCart(); refreshMenu(); refreshOrders();
         long epoch = session;
         client.subscribe(() -> fx(() -> { if (valid(epoch)) liveDebounce.playFromStart(); }),
@@ -212,27 +241,50 @@ public final class PosWindow implements AutoCloseable {
     }
 
     private void navigate(Node view) {
+        if (admin != null && view != adminContent) closeAdmin();
         workspace.getChildren().setAll(view);
+        navigationButtons.forEach((page, button) -> {
+            button.getStyleClass().remove("nav-active");
+            if (page == view) button.getStyleClass().add("nav-active");
+        });
+        managementNavigation.getStyleClass().remove("nav-active");
+        if (view == adminContent) managementNavigation.getStyleClass().add("nav-active");
         status.setText("");
     }
 
     private void createSales() {
-        search = new TextField(); search.setPromptText("Tìm tên món hoặc mã món"); search.setId("menu-search");
+        search = new TextField(); search.setPromptText("Tìm tên món hoặc mã món…"); search.setId("menu-search");
+        search.setAccessibleText("Tìm món theo tên hoặc mã");
         HBox.setHgrow(search, Priority.ALWAYS);
-        category = new ComboBox<>(); category.setPrefWidth(210); category.setConverter(categoryConverter());
-        category.setPromptText("Tất cả danh mục");
+        selectedCategory = null;
         search.textProperty().addListener((obs, old, value) -> renderMenu());
-        category.valueProperty().addListener((obs, old, value) -> renderMenu());
-        Button refresh = button("Làm mới menu", "secondary", this::refreshMenu);
-        HBox filters = new HBox(8, search, category, refresh);
-        menuStatus = label("Đang tải menu…", "muted");
-        tiles = new FlowPane(16, 16); tiles.setPadding(new Insets(0, 0, 16, 0));
+        Button refresh = button("Làm mới", "secondary", this::refreshMenu);
+        HBox filters = new HBox(10, search, refresh);
+        filters.getStyleClass().add("catalog-toolbar");
+        categoryTabs = new HBox(8); categoryTabs.getStyleClass().add("category-tabs");
+        ScrollPane categoryScroll = new ScrollPane(categoryTabs);
+        categoryScroll.getStyleClass().addAll("content-scroll", "category-scroll");
+        categoryScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        categoryScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        categoryScroll.setMinHeight(64); categoryScroll.setPrefHeight(64); categoryScroll.setMaxHeight(64);
+        menuStatus = label("Đang tải menu…", "catalog-caption");
+        tiles = new TilePane(16, 16);
+        tiles.setPrefTileWidth(220); tiles.setPrefTileHeight(284);
+        tiles.setTileAlignment(Pos.TOP_LEFT); tiles.setPadding(new Insets(2, 4, 16, 2));
         ScrollPane menuScroll = scroll(tiles); VBox.setVgrow(menuScroll, Priority.ALWAYS);
-        VBox catalog = new VBox(16, label("Bán hàng", "page-title"), filters, menuStatus, menuScroll);
+        menuScroll.viewportBoundsProperty().addListener((obs, old, bounds) -> {
+            // Leave room for JavaFX's fractional-DPI snapping of padding and tiles.
+            double available = Math.max(0, bounds.getWidth() - 10);
+            int columns = Math.max(1, (int) ((available + 16) / 224));
+            tiles.setPrefTileWidth(Math.max(0, Math.floor((available - 16 * (columns - 1)) / columns) - 1));
+        });
+        VBox catalog = new VBox(12, heading("Thực đơn", label("Chạm món để thêm vào đơn", "muted")), filters, categoryScroll, menuStatus, menuScroll);
+        catalog.setMinWidth(220);
         HBox.setHgrow(catalog, Priority.ALWAYS);
         billLines = new VBox(8);
-        ScrollPane billScroll = scroll(billLines); VBox.setVgrow(billScroll, Priority.ALWAYS);
-        note = new TextArea(); note.setPromptText("Ghi chú chung cho bếp"); note.setPrefRowCount(3); note.setWrapText(true); note.setId("cart-note");
+        ScrollPane billScroll = scroll(billLines); billScroll.setMinHeight(40); VBox.setVgrow(billScroll, Priority.ALWAYS);
+        note = new TextArea(); note.setPromptText("Ví dụ: ít cay, không hành…"); note.setPrefRowCount(2); note.setWrapText(true); note.setId("cart-note");
+        note.setMinHeight(68);
         note.setTextFormatter(new TextFormatter<String>(change -> change.getControlNewText().codePointCount(0, change.getControlNewText().length()) <= 2000 ? change : null));
         note.textProperty().addListener((obs, old, value) -> {
             if (cart.isEditable()) {
@@ -242,20 +294,28 @@ public final class PosWindow implements AutoCloseable {
         });
         total = label("", "bill-total"); total.setId("cart-total");
         billState = label("Đơn nháp", "bill-state"); billState.setWrapText(true);
+        billState.setMinHeight(Region.USE_PREF_SIZE);
         pay = button("Xác nhận đã nhận tiền", "primary pay-button", this::submitPayment); pay.setId("pay-button");
         newOrder = button("Đơn mới", "primary", () -> { cart.newOrder(); renderCart(); status.setText("Đã mở đơn nháp mới."); });
         cancelDraft = button("Bỏ đơn nháp", "danger-link", () -> {
             if (confirm(stage, "Bỏ đơn nháp?", "Các món và ghi chú chưa thanh toán sẽ bị bỏ.")) { cart.clearDraft(); renderCart(); }
         });
         pay.setMaxWidth(Double.MAX_VALUE); newOrder.setMaxWidth(Double.MAX_VALUE);
-        VBox bill = new VBox(12, label("Phiếu tính tiền", "section-title"), billState, billScroll, field("Ghi chú", note), new Separator(),
+        billCount = label("0 món", "bill-count");
+        HBox billHeading = new HBox(8, label("Đơn hiện tại", "section-title"), billCount);
+        billHeading.setAlignment(Pos.CENTER_LEFT); billHeading.getStyleClass().add("bill-header");
+        VBox footer = new VBox(8, field("Ghi chú cho bếp", note), new Separator(),
                 label("Tổng thanh toán", "muted"), total, pay, newOrder, cancelDraft);
-        bill.getStyleClass().add("bill"); bill.setMinWidth(342); bill.setPrefWidth(366); bill.setMaxWidth(366);
-        HBox columns = new HBox(24, catalog, bill); VBox.setVgrow(columns, Priority.ALWAYS);
+        footer.getStyleClass().add("bill-footer");
+        VBox bill = new VBox(10, billHeading, billState, billScroll, footer);
+        bill.getStyleClass().add("bill"); bill.setMinWidth(400); bill.setPrefWidth(400); bill.setMaxWidth(400);
+        HBox columns = new HBox(18, catalog, bill); VBox.setVgrow(columns, Priority.ALWAYS);
         salesView = new VBox(columns);
+        salesView.setId("sales-view");
     }
 
     private record Catalog(List<Category> categories, List<MenuItem> items) {}
+    private record TileContents(String code, Label quantity) {}
 
     private void refreshMenu() {
         long epoch = session, request = ++menuRequest;
@@ -265,18 +325,34 @@ public final class PosWindow implements AutoCloseable {
             if (failure != null) { menuStatus.setText("Không tải được menu. " + message(failure)); return; }
             categories = snapshot.categories().stream().sorted(Comparator.comparingInt(Category::order).thenComparing(Category::name)).toList();
             menu = List.copyOf(snapshot.items());
-            String chosen = category.getValue() == null ? null : category.getValue().id();
-            List<Category> choices = new ArrayList<>(); choices.add(new Category(null, "Tất cả danh mục", 0)); choices.addAll(categories);
-            category.getItems().setAll(choices);
-            category.setValue(choices.stream().filter(value -> Objects.equals(chosen, value.id())).findFirst().orElse(choices.get(0)));
-            renderMenu();
+            String chosen = selectedCategory == null ? null : selectedCategory.id();
+            selectedCategory = categories.stream().filter(value -> Objects.equals(chosen, value.id())).findFirst().orElse(null);
+            renderCategoryTabs(); renderMenu();
         }));
+    }
+
+    private void renderCategoryTabs() {
+        categoryTabs.getChildren().clear();
+        addCategoryTab(null);
+        for (Category group : categories) addCategoryTab(group);
+    }
+
+    private void addCategoryTab(Category group) {
+        Button chip = button(group == null ? "Tất cả" : group.name(), "category-chip", () -> {
+            selectedCategory = group; renderCategoryTabs(); renderMenu();
+        });
+        chip.setWrapText(false); chip.setMinWidth(0); chip.setMaxWidth(220);
+        chip.setTooltip(new Tooltip(group == null ? "Tất cả danh mục" : group.name()));
+        chip.setAccessibleText(group == null ? "Tất cả danh mục" : group.name());
+        if (Objects.equals(selectedCategory == null ? null : selectedCategory.id(), group == null ? null : group.id()))
+            chip.getStyleClass().add("category-chip-active");
+        categoryTabs.getChildren().add(chip);
     }
 
     private void renderMenu() {
         if (tiles == null) return;
         String query = normalized(search.getText());
-        String selected = category.getValue() == null ? null : category.getValue().id();
+        String selected = selectedCategory == null ? null : selectedCategory.id();
         List<MenuItem> shown = menu.stream().filter(MenuItem::visible)
                 .filter(item -> selected == null || selected.equals(item.categoryId()))
                 .filter(item -> normalized(item.name() + " " + item.code()).contains(query))
@@ -284,34 +360,66 @@ public final class PosWindow implements AutoCloseable {
         tiles.getChildren().clear();
         for (MenuItem item : shown) {
             Image image = localImage(item.image());
-            StackPane picture = new StackPane(); picture.getStyleClass().add("dish-image"); picture.setPrefSize(174, 108);
+            StackPane picture = new StackPane(); picture.getStyleClass().add("dish-image"); picture.setPrefHeight(132); picture.setMinHeight(132);
             if (image != null) {
-                ImageView view = new ImageView(image); view.setFitWidth(174); view.setFitHeight(108); view.setPreserveRatio(true);
+                ImageView view = new ImageView(image); view.fitWidthProperty().bind(picture.widthProperty().subtract(8)); view.setFitHeight(132); view.setPreserveRatio(true);
                 picture.getChildren().add(view);
             } else {
-                Label dish = label(item.name(), "dish-fallback"); dish.setWrapText(true); dish.setMaxWidth(152); picture.getChildren().add(dish);
+                int first = item.name().codePoints().filter(Character::isLetterOrDigit).findFirst().orElse('?');
+                String initial = new String(Character.toChars(first)).toUpperCase(Locale.forLanguageTag("vi"));
+                picture.getChildren().add(label(initial, "dish-initial"));
+                picture.getStyleClass().add("dish-placeholder");
             }
-            Label name = label(item.name(), "dish-name"); name.setWrapText(true); name.setMinHeight(42);
-            VBox body = new VBox(8, picture, name, label(item.code(), "dish-code"), label(money(item.price()), "dish-price"));
-            Button tile = new Button(); tile.setGraphic(body); tile.getStyleClass().add("menu-tile"); tile.setPrefWidth(194);
+            Label name = label(item.name(), "dish-name"); name.setWrapText(true); name.setMinHeight(52); name.setPrefHeight(52); name.setMaxHeight(52);
+            String group = categories.stream().filter(c -> c.id().equals(item.categoryId())).map(Category::name).findFirst().orElse(item.code());
+            Label groupName = label(group, "dish-category"); groupName.setWrapText(false);
+            Label price = label(money(item.price()), "dish-price"); price.setMaxWidth(Double.MAX_VALUE); HBox.setHgrow(price, Priority.ALWAYS);
+            Label add = label("+", "dish-add");
+            HBox bottom = new HBox(6, price, add); bottom.setAlignment(Pos.CENTER_LEFT); bottom.getStyleClass().add("dish-footer");
+            VBox body = new VBox(5, picture, groupName, name, bottom);
+            Button tile = new Button(); tile.setGraphic(body); tile.getStyleClass().add("menu-tile");
+            tile.prefWidthProperty().bind(tiles.prefTileWidthProperty()); tile.setMinWidth(0); tile.setMaxWidth(Double.MAX_VALUE);
+            tile.setPrefHeight(284); tile.setMinHeight(284); tile.setMaxHeight(284);
+            body.prefWidthProperty().bind(tile.widthProperty().subtract(22));
+            name.maxWidthProperty().bind(body.prefWidthProperty()); groupName.maxWidthProperty().bind(body.prefWidthProperty());
+            tile.setUserData(new TileContents(item.code(), add));
+            tile.setTooltip(new Tooltip(item.name() + "\n" + item.code() + " • " + money(item.price())));
             tile.setAccessibleText("Thêm " + item.name() + ", " + money(item.price()));
             tile.setDisable(!cart.isEditable());
             tile.setOnAction(event -> attempt(() -> { cart.add(item); renderCart(); }));
             tiles.getChildren().add(tile);
         }
+        updateMenuSelection(cart.lines());
         menuStatus.setText(shown.isEmpty() ? "Không có món phù hợp. Đổi từ khóa hoặc danh mục; dùng Làm mới menu để tải lại." : shown.size() + " món đang bán");
+    }
+
+    private void updateMenuSelection(List<OrderLine> lines) {
+        for (Node tile : tiles.getChildren()) {
+            TileContents contents = (TileContents) tile.getUserData();
+            int quantity = 0;
+            for (OrderLine line : lines) if (line.code().equals(contents.code())) { quantity = line.quantity(); break; }
+            contents.quantity().setText(quantity == 0 ? "+" : "×" + quantity);
+            contents.quantity().getStyleClass().setAll(quantity == 0 ? "dish-add" : "tile-quantity");
+            tile.getStyleClass().remove("tile-selected");
+            if (quantity > 0) tile.getStyleClass().add("tile-selected");
+            tile.setDisable(!cart.isEditable());
+        }
     }
 
     private void renderCart() {
         billLines.getChildren().clear();
         boolean editable = cart.isEditable();
-        for (OrderLine line : cart.lines()) {
+        List<OrderLine> lines = cart.lines();
+        for (OrderLine line : lines) {
             Label name = label(line.name(), "line-name"); name.setWrapText(true); name.setMaxWidth(Double.MAX_VALUE); HBox.setHgrow(name, Priority.ALWAYS);
+            name.setMinWidth(0);
             Button remove = button("Xóa", "danger-link", () -> { cart.remove(line.code()); renderCart(); }); remove.setDisable(!editable);
+            remove.setMinWidth(Region.USE_PREF_SIZE);
             HBox heading = new HBox(8, name, remove);
             Button minus = button("−", "quantity", () -> attempt(() -> { cart.setQuantity(line.code(), line.quantity() - 1); renderCart(); }));
             Button plus = button("+", "quantity", () -> attempt(() -> { cart.setQuantity(line.code(), line.quantity() + 1); renderCart(); }));
             minus.setDisable(!editable || line.quantity() <= 1); plus.setDisable(!editable || line.quantity() >= 9999);
+            minus.setAccessibleText("Giảm số lượng " + line.name()); plus.setAccessibleText("Tăng số lượng " + line.name());
             TextField quantity = new TextField(Integer.toString(line.quantity())); quantity.setPrefWidth(64); quantity.setMaxWidth(64); quantity.setDisable(!editable);
             quantity.setAccessibleText("Số lượng " + line.name());
             quantity.setTextFormatter(new TextFormatter<String>(change -> change.getControlNewText().matches("[0-9]{0,4}") ? change : null));
@@ -328,20 +436,24 @@ public final class PosWindow implements AutoCloseable {
             VBox row = new VBox(6, heading, label(money(line.price()) + " / món", "muted"), amounts); row.getStyleClass().add("bill-line");
             billLines.getChildren().add(row);
         }
-        if (cart.isEmpty()) billLines.getChildren().add(label("Chọn món bên trái để bắt đầu đơn.", "empty-state"));
+        if (cart.isEmpty()) billLines.getChildren().add(new VBox(8, label("Chưa có món nào", "empty-title"),
+                label("Chạm vào món trong thực đơn.\nKiểm tra đơn trước khi nhận tiền.", "empty-copy")));
+        billCount.setText(lines.stream().mapToInt(OrderLine::quantity).sum() + " món");
         note.setDisable(!editable); note.setText(cart.note());
         total.setText(money(cart.state() == Cart.State.PAID ? cart.receipt().total() : cart.total()));
         billState.getStyleClass().removeAll("paid-state", "warning-state");
         switch (cart.state()) {
             case DRAFT -> { billState.setText("Đơn nháp · chưa gửi bếp"); pay.setText("Xác nhận đã nhận tiền"); }
             case PENDING -> { billState.setText("Đang xác nhận thanh toán…\nGiữ nguyên đơn, không đóng ứng dụng."); pay.setText("Đang xác nhận…"); billState.getStyleClass().add("warning-state"); }
-            case UNKNOWN -> { billState.setText("Chưa rõ kết quả thanh toán. Đơn vẫn khóa. Thử lại cùng mã xác nhận để lấy kết quả, không thu tiền lần nữa.\n" + cart.payment().confirmation()); pay.setText("Thử lại cùng thanh toán"); billState.getStyleClass().add("warning-state"); }
+            case UNKNOWN -> { billState.setText("Chưa rõ kết quả. Đơn đang khóa.\nThử lại cùng thanh toán, không thu tiền lần nữa.\nMã xác nhận: " + cart.payment().confirmation()); pay.setText("Thử lại cùng thanh toán"); billState.getStyleClass().add("warning-state"); }
             case PAID -> { billState.setText("Đã thanh toán · " + cart.receipt().code() + "\nĐơn đã gửi bếp. Có thể mở Đơn mới ngay."); pay.setText("Đã thanh toán"); billState.getStyleClass().add("paid-state"); }
         }
         pay.setDisable(cart.isEmpty() || cart.state() == Cart.State.PENDING || cart.state() == Cart.State.PAID);
         showNode(newOrder, cart.state() == Cart.State.PAID);
+        showNode(pay, cart.state() != Cart.State.PAID);
+        showNode(cancelDraft, editable);
         cancelDraft.setDisable(!editable || (cart.isEmpty() && cart.note().isEmpty()));
-        if (tiles != null) for (Node tile : tiles.getChildren()) tile.setDisable(!editable);
+        updateMenuSelection(lines);
     }
 
     private void submitPayment() {
@@ -373,8 +485,11 @@ public final class PosWindow implements AutoCloseable {
     private void createOrders() {
         orderStatus = label("", "muted");
         Button refresh = button("Làm mới", "secondary", this::refreshOrders);
-        orderCards = new VBox(16); ScrollPane list = scroll(orderCards); VBox.setVgrow(list, Priority.ALWAYS);
-        ordersView = new VBox(16, heading("Đơn đang phục vụ", refresh), label("Giao món và hoàn tất thủ công khi bếp đã làm xong.", "muted"), orderStatus, list);
+        serviceSummary = label("Đang đọc trạng thái bếp…", "order-summary");
+        orderCards = new FlowPane(12, 12); orderCards.setPadding(new Insets(2, 4, 12, 2));
+        ScrollPane list = scroll(orderCards); VBox.setVgrow(list, Priority.ALWAYS);
+        ordersView = new VBox(16, heading("Đơn đang phục vụ", refresh), label("Đơn chờ giao được đưa lên đầu. Đơn nháp bán hàng luôn được giữ nguyên.", "muted"), serviceSummary, orderStatus, list);
+        ordersView.setId("orders-view");
     }
 
     private void refreshOrders() {
@@ -395,6 +510,10 @@ public final class PosWindow implements AutoCloseable {
                 for (OrderDetail detail : sorted) orderCards.getChildren().add(orderCard(detail));
                 if (sorted.isEmpty()) orderCards.getChildren().add(label("Không có đơn đang phục vụ. Đơn mới sẽ xuất hiện sau thanh toán.", "empty-state"));
                 orderStatus.setText(sorted.size() + " đơn · cập nhật " + TIME.format(Instant.now()));
+                long ready = sorted.stream().filter(detail -> "BEP_DA_XONG".equals(detail.order().status())).count();
+                long received = sorted.stream().filter(detail -> !"BEP_DA_XONG".equals(detail.order().status()) && detail.progress() != null && detail.progress().receivedAt() != null).count();
+                serviceSummary.setText(ready + " chờ giao    •    " + received + " bếp đã nhận    •    " + (sorted.size() - ready - received) + " chờ bếp nhận");
+                ordersNavigation.setText(ready > 0 ? "Đơn phục vụ (" + ready + ")" : "Đơn phục vụ");
             }
             if (ordersQueued) { ordersQueued = false; refreshOrders(); }
         }));
@@ -403,15 +522,43 @@ public final class PosWindow implements AutoCloseable {
     private Node orderCard(OrderDetail detail) {
         Order order = detail.order();
         boolean ready = "BEP_DA_XONG".equals(order.status());
-        Label badge = label(ready ? "Bếp đã xong" : detail.progress() != null && detail.progress().receivedAt() != null ? "Bếp đã nhận" : "Chờ bếp nhận", ready ? "badge badge-ready" : "badge");
+        boolean received = detail.progress() != null && detail.progress().receivedAt() != null;
+        Label badge = label(ready ? "Chờ giao · Bếp đã xong" : received ? "Bếp đã nhận" : "Chờ bếp nhận", ready ? "badge badge-ready" : received ? "badge badge-working" : "badge badge-waiting");
+        badge.setMinWidth(Region.USE_PREF_SIZE);
         HBox header = heading(order.code(), badge);
-        VBox card = new VBox(10, header, label("Tạo lúc " + time(order.createdAt()) + " · " + money(order.total()), "muted"), linesView(detail.lines()),
-                label(order.note().isBlank() ? "Không có ghi chú" : "Ghi chú: " + order.note(), "order-note"), progressView(detail.progress()));
+        Label code = (Label) header.getChildren().getFirst();
+        code.setWrapText(false);
+        code.setTooltip(new Tooltip(order.code()));
+        VBox title = new VBox(6, header,
+                label("Tạo lúc " + time(order.createdAt()) + " · " + money(order.total()), "muted"));
+        title.setMinHeight(Region.USE_PREF_SIZE);
+        VBox items = (VBox) linesView(detail.lines());
+        items.getChildren().add(label(order.note().isBlank() ? "Không có ghi chú" : "Ghi chú: " + order.note(), "order-note"));
+        items.setMinHeight(Region.USE_PREF_SIZE);
+        items.setPadding(new Insets(0, 6, 0, 0));
+        ScrollPane itemScroll = scroll(items);
+        itemScroll.getStyleClass().add("order-items");
+        itemScroll.setAccessibleText("Món và ghi chú của đơn " + order.code());
+        itemScroll.setPrefViewportHeight(72);
+        itemScroll.setMinHeight(Region.USE_PREF_SIZE);
+        itemScroll.setMaxHeight(Region.USE_PREF_SIZE);
         Button complete = button(completing.contains(order.code()) ? "Đang hoàn tất…" : "Đã giao món · Hoàn tất", "primary", () -> {});
         complete.setOnAction(event -> completeOrder(order, complete));
         complete.setDisable(!ready || completing.contains(order.code()));
-        card.getChildren().add(complete);
+        complete.setMaxWidth(Double.MAX_VALUE);
+        VBox footer = new VBox(8, progressView(detail.progress()), complete);
+        footer.setMinHeight(Region.USE_PREF_SIZE);
+        VBox card = new VBox(10, title, itemScroll, footer);
         card.getStyleClass().add("order-card");
+        card.setMinWidth(0);
+        card.setMinHeight(Region.USE_PREF_SIZE);
+        card.setMaxHeight(Region.USE_PREF_SIZE);
+        card.prefWidthProperty().bind(javafx.beans.binding.Bindings.createDoubleBinding(() -> {
+            double available = Math.max(0, orderCards.getWidth() - 10);
+            int columns = Math.max(1, (int) ((available + 12) / 432));
+            return Math.max(0, Math.floor((available - 12 * (columns - 1)) / columns) - 1);
+        }, orderCards.widthProperty()));
+        card.setMaxWidth(Region.USE_PREF_SIZE);
         if (ready) card.getStyleClass().add("ready-card");
         return card;
     }
@@ -452,7 +599,15 @@ public final class PosWindow implements AutoCloseable {
         pageLabel = label("Trang 1", "muted");
         HBox paging = new HBox(12, previousPage, pageLabel, nextPage); paging.setAlignment(Pos.CENTER_RIGHT);
         historyView = new VBox(16, label("Lịch sử đơn", "page-title"), label("Theo ngày tạo đơn tại Việt Nam. Mở đơn để xem snapshot đã lưu.", "muted"),
-                new HBox(8, historyDate, historySearch, find), historyStatus, list, paging);
+                historyFilters(find), historyStatus, list, paging);
+        historyView.setId("history-view");
+    }
+
+    private HBox historyFilters(Button find) {
+        VBox code = field("Mã đơn", historySearch); HBox.setHgrow(code, Priority.ALWAYS);
+        HBox filters = new HBox(10, field("Ngày tạo đơn", historyDate), code, find);
+        filters.setAlignment(Pos.BOTTOM_LEFT);
+        return filters;
     }
 
     private void loadHistory() {
@@ -466,17 +621,23 @@ public final class PosWindow implements AutoCloseable {
             previousPage.setDisable(page <= 0);
             if (failure != null) { historyStatus.setText("Không tải được lịch sử. " + message(failure)); return; }
             nextPage.setDisable(orders.size() < PAGE_SIZE);
-            pageLabel.setText("Trang " + (requestedPage + 1)); historyRows.getChildren().clear();
-            for (Order order : orders) {
-                Button detail = button("Chi tiết", "secondary", () -> openDetail(order));
-                VBox identity = new VBox(4, label(order.code(), "section-title"), label(time(order.createdAt()) + " · " + statusName(order.status()), "muted"));
-                HBox.setHgrow(identity, Priority.ALWAYS);
-                HBox row = new HBox(16, identity, label(money(order.total()), "line-total"), detail); row.setAlignment(Pos.CENTER_LEFT); row.getStyleClass().add("history-row");
-                historyRows.getChildren().add(row);
-            }
-            if (orders.isEmpty()) historyRows.getChildren().add(label("Không có đơn trong trang này. Đổi ngày, mã tìm kiếm hoặc về trang trước.", "empty-state"));
+            pageLabel.setText("Trang " + (requestedPage + 1)); renderHistoryRows(orders);
             historyStatus.setText(orders.size() + " đơn trong trang · ngày " + historyDate.getConverter().toString(historyDate.getValue()));
         }));
+    }
+
+    private void renderHistoryRows(List<Order> orders) {
+        historyRows.getChildren().clear();
+        for (Order order : orders) {
+            Button detail = button("Chi tiết", "secondary", () -> openDetail(order));
+            VBox identity = new VBox(4, label(order.code(), "section-title"), label(time(order.createdAt()) + " · " + statusName(order.status()), "muted"));
+            identity.setMinWidth(0); HBox.setHgrow(identity, Priority.ALWAYS);
+            Label amount = label(money(order.total()), "line-total"); amount.setMinWidth(Region.USE_PREF_SIZE);
+            detail.setMinWidth(Region.USE_PREF_SIZE);
+            HBox row = new HBox(16, identity, amount, detail); row.setAlignment(Pos.CENTER_LEFT); row.getStyleClass().add("history-row");
+            historyRows.getChildren().add(row);
+        }
+        if (orders.isEmpty()) historyRows.getChildren().add(label("Không có đơn trong trang này. Đổi ngày, mã tìm kiếm hoặc về trang trước.", "empty-state"));
     }
 
     private void openDetail(Order order) {
@@ -502,8 +663,10 @@ public final class PosWindow implements AutoCloseable {
     private Node linesView(List<OrderLine> lines) {
         VBox result = new VBox(6);
         for (OrderLine line : lines) {
-            Label name = label(line.quantity() + " × " + line.name(), "line-name"); name.setWrapText(true); HBox.setHgrow(name, Priority.ALWAYS);
-            HBox row = new HBox(12, name, label(money(line.price().multiply(BigDecimal.valueOf(line.quantity()))), "line-total"));
+            Label name = label(line.quantity() + " × " + line.name(), "line-name"); name.setWrapText(true);
+            name.setMinWidth(0); name.setMaxWidth(Double.MAX_VALUE); HBox.setHgrow(name, Priority.ALWAYS);
+            Label amount = label(money(line.price().multiply(BigDecimal.valueOf(line.quantity()))), "line-total"); amount.setMinWidth(Region.USE_PREF_SIZE);
+            HBox row = new HBox(12, name, amount);
             result.getChildren().add(row);
         }
         return result;
@@ -562,20 +725,20 @@ public final class PosWindow implements AutoCloseable {
     }
 
     private void openAdmin() {
-        if (adminStage != null) { adminStage.toFront(); return; }
+        if (admin != null) { navigate(adminContent); return; }
         admin = new SupabaseClient(config);
         long epoch = ++adminEpoch;
-        adminStage = new Stage(); adminStage.initOwner(stage); adminStage.initModality(Modality.WINDOW_MODAL);
-        adminStage.setTitle("MayPos — Quản trị menu"); adminStage.setMinWidth(760); adminStage.setMinHeight(570);
-        adminStage.setOnCloseRequest(event -> closeAdmin());
         PasswordField password = new PasswordField(); password.setPromptText("Mật khẩu quản trị");
         TextField email = new TextField(config.adminEmail()); email.setEditable(false);
         adminStatus = label("Phiên quản trị riêng, không thay đổi phiên POS hoặc đơn nháp.", "muted");
         Button login = button("Đăng nhập quản trị", "primary", () -> {});
         Button cancel = button("Quay lại POS", "secondary", this::closeAdmin);
         adminContent = new VBox(16, label("Quản trị menu", "page-title"), field("Tài khoản quản trị", email), field("Mật khẩu", password), login, cancel, adminStatus);
+        adminContent.getStyleClass().addAll("admin-root", "admin-login");
         adminContent.setPadding(new Insets(32));
-        adminStage.setScene(adminScene(adminContent)); adminStage.show();
+        adminContent.setId("admin-view");
+        adminContent.setMaxWidth(520); adminContent.setMaxHeight(Region.USE_PREF_SIZE);
+        navigate(adminContent);
         login.setOnAction(event -> {
             if (password.getText().isEmpty()) { adminStatus.setText("Nhập mật khẩu quản trị."); return; }
             String secret = password.getText(); password.clear(); login.setDisable(true); password.setDisable(true);
@@ -593,12 +756,6 @@ public final class PosWindow implements AutoCloseable {
         password.setOnAction(event -> login.fire());
     }
 
-    private Scene adminScene(Node root) {
-        Scene scene = new Scene((javafx.scene.Parent) root, 980, 720);
-        scene.getStylesheets().add(Objects.requireNonNull(getClass().getResource("/vn/pos/pos.css")).toExternalForm());
-        return scene;
-    }
-
     private void buildAdmin() {
         adminStatus = label("Đang tải menu quản trị…", "muted");
         Button add = button("Thêm món", "primary", () -> editItem(null));
@@ -608,8 +765,10 @@ public final class PosWindow implements AutoCloseable {
         HBox controls = new HBox(8, add, groups, refresh, logout);
         Label account = label("Phiên quản trị: " + config.adminEmail() + "\nMọi thay đổi phải được máy chủ chấp nhận; đơn đã chọn giữ nguyên giá.", "muted");
         adminContent = new VBox(16, label("Quản trị menu", "page-title"), account, controls, adminStatus);
+        adminContent.getStyleClass().add("admin-root");
         adminContent.setPadding(new Insets(24));
-        adminStage.setScene(adminScene(adminContent)); reloadAdmin();
+        adminContent.setId("admin-view");
+        navigate(adminContent); reloadAdmin();
     }
 
     private void reloadAdmin() {
@@ -622,30 +781,36 @@ public final class PosWindow implements AutoCloseable {
             if (failure != null) { adminStatus.setText(message(failure)); return; }
             adminCategories = snapshot.categories().stream().sorted(Comparator.comparingInt(Category::order).thenComparing(Category::name)).toList();
             adminMenu = snapshot.items().stream().sorted(Comparator.comparing(MenuItem::name).thenComparing(MenuItem::code)).toList();
-            while (adminContent.getChildren().size() > 4) adminContent.getChildren().remove(4);
-            TextField filter = new TextField(); filter.setPromptText("Tìm món theo tên hoặc mã (gồm món đang ẩn)");
-            VBox rows = new VBox(8); ScrollPane list = scroll(rows); VBox.setVgrow(list, Priority.ALWAYS);
-            Runnable render = () -> {
-                rows.getChildren().clear(); String query = normalized(filter.getText());
-                for (MenuItem item : adminMenu) {
-                    if (!normalized(item.code() + " " + item.name()).contains(query)) continue;
-                    Label name = label(item.name() + "  ·  " + item.code(), "line-name"); name.setWrapText(true);
-                    String group = adminCategories.stream().filter(c -> c.id().equals(item.categoryId())).map(Category::name).findFirst().orElse(item.categoryId());
-                    VBox identity = new VBox(4, name, label(group + " · " + money(item.price()) + (item.visible() ? " · Đang bán" : " · Đang ẩn"), "muted")); HBox.setHgrow(identity, Priority.ALWAYS);
-                    Button edit = button("Sửa", "secondary", () -> editItem(item));
-                    Button visible = button(item.visible() ? "Ẩn món" : "Hiện món", "secondary", () -> toggleItem(item));
-                    HBox row = new HBox(12, identity, edit, visible); row.setAlignment(Pos.CENTER_LEFT); row.getStyleClass().add("history-row"); rows.getChildren().add(row);
-                }
-                if (rows.getChildren().isEmpty()) rows.getChildren().add(label("Chưa có món phù hợp. Dùng Thêm món hoặc đổi từ khóa.", "empty-state"));
-            };
-            filter.textProperty().addListener((obs, old, value) -> render.run()); render.run();
-            adminContent.getChildren().addAll(filter, list);
-            adminStatus.setText(adminMenu.size() + " món · " + adminCategories.size() + " danh mục. Quyền ghi do máy chủ kiểm tra.");
+            renderAdminMenu();
         }));
     }
 
+    private void renderAdminMenu() {
+        while (adminContent.getChildren().size() > 4) adminContent.getChildren().remove(4);
+        TextField filter = new TextField(); filter.setPromptText("Tìm món theo tên hoặc mã (gồm món đang ẩn)");
+        filter.setAccessibleText("Tìm món quản trị theo tên hoặc mã");
+        VBox rows = new VBox(8); ScrollPane list = scroll(rows); VBox.setVgrow(list, Priority.ALWAYS);
+        Runnable render = () -> {
+            rows.getChildren().clear(); String query = normalized(filter.getText());
+            for (MenuItem item : adminMenu) {
+                if (!normalized(item.code() + " " + item.name()).contains(query)) continue;
+                Label name = label(item.name() + "  ·  " + item.code(), "line-name"); name.setWrapText(true);
+                String group = adminCategories.stream().filter(c -> c.id().equals(item.categoryId())).map(Category::name).findFirst().orElse(item.categoryId());
+                VBox identity = new VBox(4, name, label(group + " · " + money(item.price()) + (item.visible() ? " · Đang bán" : " · Đang ẩn"), "muted"));
+                identity.setMinWidth(0); HBox.setHgrow(identity, Priority.ALWAYS);
+                Button edit = button("Sửa", "secondary", () -> editItem(item)); edit.setMinWidth(Region.USE_PREF_SIZE);
+                Button visible = button(item.visible() ? "Ẩn món" : "Hiện món", "secondary", () -> toggleItem(item)); visible.setMinWidth(Region.USE_PREF_SIZE);
+                HBox row = new HBox(12, identity, edit, visible); row.setAlignment(Pos.CENTER_LEFT); row.getStyleClass().add("history-row"); rows.getChildren().add(row);
+            }
+            if (rows.getChildren().isEmpty()) rows.getChildren().add(label("Chưa có món phù hợp. Dùng Thêm món hoặc đổi từ khóa.", "empty-state"));
+        };
+        filter.textProperty().addListener((obs, old, value) -> render.run()); render.run();
+        adminContent.getChildren().addAll(filter, list);
+        adminStatus.setText(adminMenu.size() + " món · " + adminCategories.size() + " danh mục. Quyền ghi do máy chủ kiểm tra.");
+    }
+
     private void toggleItem(MenuItem item) {
-        if (!confirm(adminStage, item.visible() ? "Ẩn " + item.name() + "?" : "Hiện " + item.name() + "?", "Không thay đổi các snapshot đã có trong đơn.")) return;
+        if (!confirm(stage, item.visible() ? "Ẩn " + item.name() + "?" : "Hiện " + item.name() + "?", "Không thay đổi các snapshot đã có trong đơn.")) return;
         SupabaseClient connection = admin; long epoch = adminEpoch; adminContent.setDisable(true);
         connection.saveItem(new MenuItem(item.code(), item.categoryId(), item.name(), item.price(), item.image(), !item.visible()))
                 .whenComplete((saved, failure) -> fx(() -> {
@@ -657,7 +822,7 @@ public final class PosWindow implements AutoCloseable {
     }
 
     private void manageCategories() {
-        Dialog<Void> dialog = new Dialog<>(); dialog.initOwner(adminStage); dialog.setTitle("Danh mục món"); style(dialog);
+        Dialog<Void> dialog = new Dialog<>(); dialog.initOwner(stage); dialog.setTitle("Danh mục món"); style(dialog);
         dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
         VBox rows = new VBox(8);
         for (Category value : adminCategories) {
@@ -671,7 +836,7 @@ public final class PosWindow implements AutoCloseable {
     }
 
     private void editCategory(Category existing) {
-        Dialog<Void> dialog = new Dialog<>(); dialog.initOwner(adminStage); dialog.setTitle(existing == null ? "Thêm danh mục" : "Sửa danh mục"); style(dialog);
+        Dialog<Void> dialog = new Dialog<>(); dialog.initOwner(stage); dialog.setTitle(existing == null ? "Thêm danh mục" : "Sửa danh mục"); style(dialog);
         TextField name = new TextField(existing == null ? "" : existing.name());
         TextField order = new TextField(existing == null ? "0" : Integer.toString(existing.order()));
         order.setTextFormatter(new TextFormatter<String>(change -> change.getControlNewText().matches("[0-9]{0,10}") ? change : null));
@@ -721,7 +886,7 @@ public final class PosWindow implements AutoCloseable {
 
     private void editItem(MenuItem existing) {
         if (adminCategories.isEmpty()) { adminStatus.setText("Tạo một danh mục trước khi thêm món."); manageCategories(); return; }
-        Dialog<Void> dialog = new Dialog<>(); dialog.initOwner(adminStage); dialog.setTitle(existing == null ? "Thêm món" : "Sửa món " + existing.code()); style(dialog);
+        Dialog<Void> dialog = new Dialog<>(); dialog.initOwner(stage); dialog.setTitle(existing == null ? "Thêm món" : "Sửa món " + existing.code()); style(dialog);
         TextField code = new TextField(existing == null ? "" : existing.code()); code.setEditable(existing == null);
         TextField name = new TextField(existing == null ? "" : existing.name());
         TextField price = new TextField(existing == null ? "" : existing.price().toPlainString());
@@ -734,7 +899,7 @@ public final class PosWindow implements AutoCloseable {
         Button choose = button("Chọn ảnh…", "secondary", () -> {
             FileChooser chooser = new FileChooser(); chooser.setTitle("Chọn ảnh món — bản gốc được giữ nguyên");
             chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Ảnh PNG, JPEG, GIF", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.PNG", "*.JPG", "*.JPEG", "*.GIF"));
-            java.io.File file = chooser.showOpenDialog(adminStage);
+            java.io.File file = chooser.showOpenDialog(stage);
             if (file != null) { chosen[0] = file.toPath(); removeImage[0] = false; imageLabel.setText(file.getName() + " · sẽ copy khi lưu"); }
         });
         Button clearImage = button("Bỏ ảnh", "secondary", () -> { chosen[0] = null; removeImage[0] = true; imageLabel.setText("Không dùng ảnh — hiển thị tên món"); });
@@ -819,14 +984,15 @@ public final class PosWindow implements AutoCloseable {
     }
 
     private boolean validAdmin(long epoch, SupabaseClient connection) {
-        return !closed && epoch == adminEpoch && admin == connection && adminStage != null && adminStage.isShowing();
+        return !closed && epoch == adminEpoch && admin == connection && adminContent != null && stage.isShowing();
     }
 
     private void closeAdmin() {
         ++adminEpoch;
         SupabaseClient connection = admin; admin = null;
-        Stage window = adminStage; adminStage = null;
-        if (window != null) window.close();
+        boolean visible = workspace != null && adminContent != null && workspace.getChildren().contains(adminContent);
+        adminContent = null;
+        if (visible && !closed) navigate(salesView);
         if (connection != null) connection.logout().whenComplete((ignored, failure) -> connection.close());
         adminMenu = List.of(); adminCategories = List.of();
     }
@@ -845,9 +1011,14 @@ public final class PosWindow implements AutoCloseable {
     private static Button button(String text, String classes, Runnable action) {
         Button button = new Button(text); button.getStyleClass().addAll(classes.split(" ")); button.setOnAction(event -> action.run()); return button;
     }
-    private static VBox field(String text, Node control) { return new VBox(6, label(text, "field-label"), control); }
+    private static VBox field(String text, Node control) {
+        Label caption = label(text, "field-label"); caption.setLabelFor(control);
+        if (control.getAccessibleText() == null) control.setAccessibleText(text);
+        return new VBox(6, caption, control);
+    }
     private static HBox heading(String text, Node right) {
         Label title = label(text, "page-title"); HBox.setHgrow(title, Priority.ALWAYS);
+        title.setMinWidth(0); title.setMaxWidth(Double.MAX_VALUE);
         HBox row = new HBox(16, title, right); row.setAlignment(Pos.CENTER_LEFT); return row;
     }
     private static ScrollPane scroll(Node content) {

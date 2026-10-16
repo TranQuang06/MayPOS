@@ -80,3 +80,49 @@ Bằng chứng API hosted người dùng cung cấp trước đây: **17 read-on
 **Sửa lỗi Realtime HTTP401:** probe POS thật tái hiện handshake bị từ chối khi đặt JWT ở HTTP Authorization. Đã bỏ Bearer ở upgrade, giữ JWT trong phx_join/access_token; REST không đổi. `mvn verify` **11 tests PASS** và hosted POS authenticated join/snapshot signal sau sửa PASS; [nhật ký mục08](../doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#8-sửa-lỗi-realtime-và-nhãn-thanh-toán). UI hiển thị HTTP status/tên exception an toàn, không lộ JWT; nhãn nút PAID đã sửa thành “Đã thanh toán”. Android đã triển khai; chỉ phần cứng còn hoãn.
 
 **Nghiệm thu mới từ người dùng:** một chu kỳ **xác nhận nhận tiền → bếp tự động cập nhật đơn → bếp Làm xong → Java “Đã giao món, hoàn tất”** đã chạy thành công. Ghi nhận kiểm thử thủ công luồng bình thường trên hai ứng dụng; không chạy lại để xác nhận hoặc gán mã đơn/thời gian chưa được cung cấp. Phạm vi và các mục còn lại ở [nhật ký mục11](../doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận). Reconnect/lỗi mạng, nhấn lặp, admin/lịch sử, giữ draft, raw event tracing và phần cứng không tự được nghiệm thu từ chu kỳ này.
+
+## Giao diện quầy bán hàng
+
+Theme thống nhất **sáng / xanh ngọc**, Segoe UI, nút thao tác chính tối thiểu 44px.
+Ứng dụng mở ở chế độ **cửa sổ phóng to tối đa (maximized), không fullscreen**:
+giữ thanh tiêu đề Windows, nút thu nhỏ/phóng to/đóng và chừa taskbar theo Windows.
+Có thể khôi phục/kéo đổi kích thước; kích thước ban đầu khi khôi phục bằng 90%
+vùng làm việc màn hình. Chuyển màn hình trong app giữ nguyên kích thước/chế độ cửa sổ.
+Nút đóng Windows và **Thoát ứng dụng** vẫn cảnh báo bỏ nháp, chặn thoát khi thanh toán chưa rõ kết quả.
+Điều hướng trái 192px; danh mục một hàng cuộn ngang, tên dài giới hạn 220px
+và có tooltip. Card món cao 284px, ảnh 132px, tên 18px/tối đa hai dòng.
+Phiếu tính tiền 400px bên phải cuộn dòng độc lập, giữ tổng/thanh toán trong vùng nhìn.
+Đơn phục vụ, lịch sử và quản trị dùng chung khung; quản trị không mở Stage riêng,
+phiên Auth vẫn tách biệt và tự kết thúc khi rời module, không làm mất nháp POS.
+Card **Đơn đang phục vụ** cùng chiều rộng theo số cột khả dụng; vùng món/ghi chú
+cố định cao **72px logical**, hiển thị ba dòng tiêu chuẩn **tính cả “Không có ghi chú”**.
+Card thu gọn còn khoảng 277px ở font hiện tại; mã đơn/trạng thái/tổng ở đầu,
+thời gian bếp và nút hoàn tất ở chân. Nội dung dài cuộn riêng, không kéo dài card.
+Tên món dài vẫn xuống dòng và chiếm số dòng tương ứng trong vùng cuộn.
+
+Thiết kế tham khảo Square, Toast, Shopify; nguồn, palette, quyết định và ảnh ở
+[tài liệu UI §8](../doc/03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-đề-xuất-giao-diện-maypos--quầy-bán-hàng-sáng-xanh-ngọc).
+Không coi những nguồn này là bằng chứng xếp hạng “top trending”.
+
+Kiểm chứng bản cửa sổ hiện tại: `run-pos.ps1 -Action build` thành công, **11 tests PASS**.
+Smoke JavaFX thật xác nhận cửa sổ hiện/phóng to, không fullscreen, có viền Windows,
+cho resize/thu nhỏ và giữ Scene/kích thước/chế độ khi dựng lại màn đăng nhập.
+Smoke card với fixture RAM: **16 checks PASS**, gồm bill 30 dòng/ghi chú dài,
+chiều cao cố định và nút chân card thẳng hàng, cuộn tới cuối ghi chú, cuộn chuột
+trong bill không kéo bảng đơn khi nội dung còn cuộn được, trạng thái khóa/mở
+nút hoàn tất và bố cục 3 cột/2 cột. Đã xem ảnh render ở cả hai kích thước.
+Không đăng nhập hoặc ghi hosted; harness tạm được dọn.
+Điều chỉnh còn ba dòng: smoke JavaFX thật xác nhận hai món + “Không có ghi chú”
+hiện đủ, dòng thứ tư ngoài viewport, cuộn bill dài tới ghi chú cuối và hai card
+cùng chiều cao 277px (viewport 72px). Build và **11 tests PASS**; đã xem ảnh render.
+
+Kiểm chứng bản toàn màn hình trước đây (không còn là chế độ hiện tại): build thành công, **11 tests PASS**;
+smoke JavaFX thật với fixture RAM **42 assertions PASS**, scene phủ toàn màn hình
+1536×864 logical pixels trên máy kiểm tra. Đã thử Esc, chuyển mọi module, lọc danh mục
+dài, tìm món quản trị, giữ nháp, khóa/hiện thử lại thanh toán và nút Thoát ứng dụng.
+Không đăng nhập/ghi hosted; không thay thế bằng chứng nghiệp vụ POS–bếp đã được
+người dùng xác nhận. Harness tạm đã dọn, không có chế độ demo/bỏ qua đăng nhập trong app.
+[Ảnh bán hàng toàn màn hình](../doc/images/java-pos-ui/sales-fullscreen.png),
+[đơn phục vụ](../doc/images/java-pos-ui/orders-fullscreen.png),
+[lịch sử](../doc/images/java-pos-ui/history-fullscreen.png) và
+[quản trị](../doc/images/java-pos-ui/admin-menu-fullscreen.png) dùng dữ liệu cục bộ.

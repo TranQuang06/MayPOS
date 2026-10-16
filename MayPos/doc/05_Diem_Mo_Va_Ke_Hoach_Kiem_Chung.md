@@ -6,6 +6,11 @@
 
 **Bằng chứng mới nhất:** người dùng xác nhận đã kiểm thử thành công **một chu kỳ nghiệp vụ đầy đủ trên hai app**: Java xác nhận nhận tiền → bếp tự động cập nhật đơn → bếp Làm xong → Java “Đã giao món, hoàn tất”. Luồng bình thường không còn ở trạng thái chưa kiểm chứng; phạm vi và phần còn lại tại [mục11](#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận). Không chạy lại để xác nhận báo cáo này.
 
+**UI Bếp mới:** theme POS–Kitchen thống nhất đã build và smoke trên emulator
+phone/tablet/font150%, 97 kiểm tra fixture PASS tại [mục12](#12-thiết-kế-lại-ui-android-bếp-theo-theme-chung).
+Đây là bằng chứng bề mặt Compose và callback cục bộ, không phải 97 unit tests,
+Auth/RPC hosted hoặc chạy lại chu kỳ đã được người dùng xác nhận.
+
 ## 1. Đã lựa chọn để triển khai
 
 Một POS/Android, online/Supabase hosted, năm bảng nghiệp vụ và private.app_roles kỹ thuật. Java21/JavaFX21/Maven/JDK HttpClient+Jackson/JDK WebSocket; Android Kotlin/Compose minSDK26/coroutines/StateFlow/supabase-kt cộng đồng. Supabase Auth email/password roles pos/kitchen/admin, re-auth admin cho menu. API read/RPC write, Postgres Changes chỉ tien_trinh_bep.
@@ -115,7 +120,7 @@ Luồng bình thường đã được người dùng xác nhận ở mục11; kh
 | Foreground/rotation | Đưa app về nền rồi mở lại, xoay màn hình; phiên còn trong RAM được giữ, snapshot mới đọc lại, không nhận/xong lặp ngoài ý muốn | RPC đã gửi có thể đã commit; không coi hủy UI là rollback |
 | Mất/kết nối lại | Live badge phản ánh thật, REST Refresh vẫn dùng nếu HTTP còn; rejoin rồi snapshot, không tự phát lại ý định Làm xong | Không tạo queue offline; không cần thêm dữ liệu thử |
 | Đăng xuất/process death | Board/phiên cục bộ được xóa; mở lại sau process death phải đăng nhập, đọc đơn committed từ server | Không hứa revoke server thành công nếu logout đang mất mạng |
-| Thiết bị/giao diện | Kiểm tra phone tab, tablet từ840dp hai cột, ghi chú dài/tiếng Việt/IME; ghi model và API thực đã chạy | Emulator API36/login không thay proof thiết bị thật hoặc toàn bộ minSDK26+ |
+| Thiết bị/giao diện | Phone tab; từ840dp và fontScale≤1.3 hai làn; mỗi làn grid adaptive; chữ lớn dùng tab, ghi chú dài/tiếng Việt/IME | UI fixture phone/tablet/font150% ở mục12; không thay proof thiết bị thật, toàn bộ minSDK26+ hoặc phiên hosted |
 
 Ghi mỗi kết quả kèm mã đơn, loại bằng chứng, môi trường và giới hạn; không ghi password/JWT/header nhạy cảm. Nếu còn ở login hoặc chưa nhập mật khẩu thì để trạng thái **chờ operator xác thực**, không suy đoán lỗi Auth/Realtime.
 
@@ -138,3 +143,133 @@ Chu kỳ xác nhận phần tích hợp nghiệp vụ **POS → bếp → POS** 
 **Giới hạn còn lại:** chưa có trace riêng để khẳng định từng loại event INSERT/UPDATE/ended, exactly-once, số đo độ trễ, heartbeat dài hạn/reconnect, mất mạng/timeout/nhấn lặp, foreground/rotation/process death, mọi layout/thiết bị, admin/lịch sử/giữ draft. Người dùng chưa nêu riêng việc đơn biến mất khỏi board Android sau POS hoàn tất; không tự đánh dấu phần đó PASS. Chưa có bằng chứng MQTT/dock/UART/RF/loa, bản release hoặc nghiệm thu tải.
 
 Không chạy lại login, nhận/xong/complete, SQL migration hoặc tạo/xóa đơn để “xác nhận” quan sát người dùng. Không đổi các số kiểm tra đã ghi nhận (37 SQL, 17+25 hosted, 11 Java); đây là **một báo cáo kiểm thử thủ công end-to-end mới**, không tăng số unit tests. Giới hạn “không POS complete” trước đây chỉ áp dụng cho lượt thao tác của trợ lý, không phủ nhận việc chủ hệ thống đã tự hoàn tất chu kỳ; báo cáo này cũng không mặc nhiên cấp quyền cho trợ lý thực hiện thêm ghi dữ liệu trong tương lai.
+
+## 12. Thiết kế lại UI Android Bếp theo theme chung
+
+### Phạm vi và quyết định
+
+- Nghiên cứu giao diện KDS đang được hãng hướng dẫn sử dụng, có xem ảnh:
+  [Toast](https://dev.toasttab.com/doc/platformguide/platformKDSOverview.html),
+  [Square](https://squareup.com/us/en/point-of-sale/restaurants/kitchen-display-system),
+  [Lightspeed](https://k-series-support.lightspeedhq.com/hc/en-us/articles/22708154090267-Using-the-Kitchen-Display-System-2-0).
+  Không có bằng chứng xếp hạng “top trending”; chỉ áp các mẫu phù hợp nghiệp vụ.
+- `KitchenTheme.kt` là theme/token/type/shape; `KitchenApp.kt` collect StateFlow,
+  nối callback với `KitchenScreen(state, callbacks)`. Không đổi ViewModel,
+  repository, models, MainActivity, Auth/API/SQL hoặc ready-frame semantics.
+- Xanh ngọc thống nhất với POS, hổ phách Chờ giao, trung tính chưa xác nhận nhận.
+  Header gọn/menu tài khoản, WSS badge tách giờ HTTP. Card cao theo nội dung,
+  lượng24sp/tên20sp/note đầy đủ, CTA56dp; pending/unreceived khóa nút,
+  ready không có done/complete. Menu đăng xuất có xác nhận/hủy rõ.
+- Android giữ safeDrawing/IME/rotation; phone hoặc fontScale>1.3 dùng tab,
+  từ840dp chữ thường dùng hai làn; grid adaptive trong từng làn, không áp
+  fullscreen/kích thước px cố định của Java vào Android.
+
+### Build và device smoke đã quan sát
+
+`:app:assembleDebug` **BUILD SUCCESSFUL**. APK debug đã cài thành công trên
+`emulator-5554`, AVD `MayPosKitchen_API36` (Android16/API36 x86_64).
+Compile/target SDK vẫn35, min26; không gọi emulator API36 là proof mọi thiết bị.
+
+Runner instrumentation tạm mở MainActivity thật, sau đó dựng renderer Compose
+thật bằng state fixture RAM. Callbacks chỉ ghi nhận ý định cục bộ, không nối
+Auth/RPC; không nhập mật khẩu, đăng nhập hosted hoặc sửa đơn thật. 12 đơn fixture
+gồm đã nhận, chưa nhận và chờ giao; nội dung có tên dài/ghi chú tiếng Việt.
+
+| Cấu hình emulator override | Logical / font | Kiểm tra smoke PASS |
+|---|---|---:|
+| 720×1280px, density320 | 360×640dp /100% | 33 |
+| 1920×1200px, density240 | 1280×800dp /100% | 31 |
+| 720×1280px, density320 | 360×640dp /150% | 33 |
+
+**Tổng97 kiểm tra PASS**, bao gồm các thao tác chạm; không tăng bộ unit tests.
+Không chạy unit-test NO-SOURCE để biến thành kết quả PASS. Đã thao tác/quan sát:
+
+- Login thật render; tabs phone/chữ lớn và hai heading làn tablet.
+- Ready-frame callback nhận toàn bộ12 mã đơn, kể cả tab/card chưa hiện,
+  sau frame; không chuyển auto receive sang lazy card.
+- Mã/tên dài/note đầy đủ, số lượng tách tên; cuộn board đến CTA/cuối phiếu.
+- Làm mới phát callback riêng; badge Trực tiếp và giờ HTTP Việt Nam độc lập.
+- Bấm Làm xong mở xác nhận đúng mã, Hủy không phát done; xác nhận phát đúng mã.
+  Pending khóa nút; đơn chưa có mốc nhận cũng không được làm xong.
+- State fixture xong chuyển Chờ giao, không còn done CTA; nêu rõ POS giao/hoàn tất.
+- Mất WSS vẫn giữ giờ snapshot HTTP; render lỗi/rỗng có hướng Làm mới.
+- Menu tài khoản/Đăng xuất, Hủy giữ phiên, xác nhận phát một callback logout.
+
+Đã xem ảnh UI trên cả ba cấu hình; chữ150% bọc hàng và phiếu dài cuộn được,
+không ép nhỏ chữ để vừa card. Màu token tính toán riêng: trắng/Primary4,90:1,
+Deep/PrimarySurface10,40:1; badge chữ nhỏ trên jade dùng Deep thay Primary.
+Không gọi phép tính này là nghiệm thu toàn bộ khả năng tiếp cận.
+
+Ảnh fixture lưu trong repo:
+[login](images/android-kitchen-ui/phone-login.png),
+[phone board](images/android-kitchen-ui/phone-board.png),
+[tablet board](images/android-kitchen-ui/tablet-board.png),
+[font150%](images/android-kitchen-ui/largefont-board.png),
+[xác nhận](images/android-kitchen-ui/phone-confirm.png),
+[chờ giao](images/android-kitchen-ui/phone-ready.png),
+[mất trực tiếp](images/android-kitchen-ui/phone-disconnected.png),
+[lỗi/rỗng](images/android-kitchen-ui/phone-empty-error.png).
+
+Runner/source/Gradle override và APK instrumentation tạm được dọn sau proof;
+APK sản phẩm không có fixture, bypass Auth hoặc chế độ demo. Cấu hình màn hình/
+font/rotation emulator được trả về thông số trước smoke. Build/cài lại APK
+sản phẩm và mở màn hình đăng nhập thật sau khi bỏ harness.
+
+**Chưa nghiệm thu từ đợt UI này:** JWT/Auth/RPC/Realtime hosted mới, receive/done
+commit thật, mọi event/reconnect, removal sau POS complete, rotation/IME/lifecycle
+với phiên thật, process death, qty/note ở mọi giới hạn tối đa, TalkBack, thiết bị
+vật lý và phát hành release. Bằng chứng happy path người dùng ở mục11 giữ nguyên.
+
+Sau dọn harness: build `:app:assembleDebug` **BUILD SUCCESSFUL**, `adb install -r`
+Success, `am start -W vn.maypos.kitchen/.MainActivity` **Status: ok / COLD**.
+Đã chụp/xem [login APK sản phẩm](images/android-kitchen-ui/product-login.png):
+tài khoản `bep@gmail.com`, mật khẩu trống, không còn fixture authenticated.
+Đây là màn hình sản phẩm thật, khác các ảnh board fixture phía trên.
+
+## 13. Tối ưu mật độ card và cỡ chữ Android Bếp
+
+Theo ảnh người dùng: card/font còn lớn, cần đọc nhiều thông tin hơn. Giữ palette,
+API/ViewModel/receive/done hiện có; không chạy lại các đơn thật trong ảnh.
+
+- Header gọn hơn; tab48dp, khoảng card10dp; mã18sp/status cùng hàng, tên16sp/
+  line22sp, lượng20sp, metadata12sp, note14sp. Không cap font scale hoặc cắt nội dung.
+- Đầu phiếu giữ giờ thanh toán/ngày, thêm giờ nhận và xong từ các mốc thật,
+  timezone Việt Nam. Chân phiếu có tổng món/số dòng, nút Làm xong48dp bên phải.
+- Ready bỏ câu hướng dẫn dài lặp; câu gọn vẫn nêu thu ngân hoàn tất tại POS.
+  Phiếu cao theo nội dung; tên dài/note cuộn board, không vùng cuộn lồng.
+
+`:app:assembleDebug` BUILD SUCCESSFUL; APK cài thành công vào emulator API36.
+Smoke instrumentation tạm dùng renderer thật, state/callback fixture RAM, không
+đăng nhập hoặc gọi RPC hosted. Dữ liệu mô phỏng hình dạng mã/tên trong ảnh nhưng
+không đọc/sửa các đơn thật đó.
+
+| Cấu hình | Kiểm tra smoke PASS |
+|---|---:|
+| 1080×2340px / density440 ≈393×851dp, font100% | 27 |
+| Cùng kích thước, font150% | 21 |
+| 1920×1200px / density240 =1280×800dp, font100% | 20 |
+
+Tổng **68 kiểm tra PASS**, gồm thao tác chạm, không phải68 unit tests.
+Đã kiểm tra cả3 nút của3 phiếu ngắn nằm đủ trong viewport phone, chiều cao
+touch target≥48dp; tổng lượng/dòng và giờ nhận/xong đúng fixture/timezone.
+Đã thử xác nhận/hủy Làm xong đúng mã, pending/unreceived khóa nút, ready không
+có done CTA, full projection ready-frame vẫn nhận đủ5 mã kể cả phiếu ngoài view.
+Tên dài/note/qty9999 và CTA cuối phiếu vẫn truy cập được với chữ150%;
+tablet vẫn hai làn. Không suy kết quả này thành mọi dữ liệu/layout đều đã nghiệm thu.
+
+Ảnh đã xem:
+[phone3 phiếu](images/android-kitchen-ui/compact-phone-board.png),
+[chờ giao](images/android-kitchen-ui/compact-phone-ready.png),
+[tên/note dài chữ150%](images/android-kitchen-ui/compact-largefont-long-ticket.png),
+[tablet](images/android-kitchen-ui/compact-tablet-board.png).
+Ảnh là fixture cục bộ, không phải dữ liệu hosted; xem ảnh PNG gốc khi đánh giá
+chữ, không lấy thumbnail thu nhỏ làm bằng chứng font bị mất ký tự.
+
+Harness/source/APK test tạm được dọn sau smoke, build/cài lại APK sản phẩm.
+Emulator được trả lại size/density/font/rotation trước smoke; không đổi cỡ chữ
+hệ thống thiết bị của người dùng để né lỗi layout. Không nghiệm thu hosted mới,
+TalkBack, mọi độ dài tối đa, mọi API/thiết bị hoặc phiên release từ đợt này.
+
+Sau dọn harness: `:app:assembleDebug` BUILD SUCCESSFUL, cài APK sản phẩm Success,
+MainActivity mở COLD với Status: ok. APK sản phẩm không chứa runner/fixture;
+không nhập mật khẩu hoặc gửi request nghiệp vụ hosted trong lượt này.
