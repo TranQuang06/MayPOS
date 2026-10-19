@@ -29,9 +29,9 @@ Năm bảng public: `danh_muc_mon`, `mon`, `bill`, `chi_tiet_bill`, `tien_trinh_
 
 Java có URL/key public trong [resource](../MayPos/java-pos/src/main/resources/public-config.json) và [cấu hình dùng chung](../MayPos/supabase/client-config.json). `Config.load` ưu tiên cấu hình ngoài theo working directory rồi resource; `-Dpos.config` chọn file rõ ràng; `POS_SUPABASE_URL`/`POS_SUPABASE_KEY` ghi đè qua môi trường. HTTP đặt `apikey` public key, request nghiệp vụ thêm `Authorization: Bearer` JWT; Auth request có `apikey`. Key không phải mật khẩu admin/`service_role`; mật khẩu và token chỉ RAM.
 
-### 5.2 Phần cứng tương lai, không điều kiện chạy
+### 5.2 Nhánh hiển thị UART/TFT và phần cứng tiếp tục hoãn
 
-Java–STM32–TFT qua UART/jSerialComm; Java–Mosquitto–ESP32 dock qua MQTT/HiveMQ; STM32 dock điều khiển cơ cấu/cảm biến/RF, thẻ STM8–nRF24L01+. Một khối dock STM32–ESP32, thẻ mã/khe cố định, dự kiến 3–5 thẻ. Những đường này **hoãn**, không có gate thanh toán/đơn mới/hoàn tất hiện tại. Trạng thái phân bổ, lần cấp, lệnh, thứ tự, dedup và ACK chỉ RAM, không cloud logs hoặc database thiết bị.
+Java–STM32–TFT qua UART/jSerialComm được triển khai riêng từ 19/10/2026; [kiến trúc firmware](../STM32_HienBill/doc/03_Kien_Truc_Firmware.md). Java–Mosquitto–ESP32 dock qua MQTT/HiveMQ, STM32 dock cơ cấu/cảm biến/RF và thẻ STM8–nRF24L01+ tiếp tục hoãn. Không gate thanh toán/đơn mới/hoàn tất bởi TFT hoặc dock. Trạng thái phân bổ/lệnh/dedup/ACK thiết bị chỉ RAM, không cloud logs/database thiết bị.
 
 Loa SePay → ESP32 → module âm thanh → thu ngân nghe/đối chiếu, độc lập POS/Supabase; cũng là tương lai. Không tự xác nhận/ghép ngân hàng với bill.
 

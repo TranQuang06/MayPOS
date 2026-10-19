@@ -4,7 +4,7 @@ Bản4.2, ngày15/10/2026. [Chỉ mục](README.md) · [Schema/setup thật](../
 
 ## 1. Nhiệm vụ hiện tại
 
-Java POS tại `MayPos/java-pos` và Android tại `MayPos/android-kitchen` đã triển khai/build/chạy thật. **Người dùng xác nhận một chu kỳ UI bình thường đã hoàn tất:** Java “Xác nhận nhận tiền” → bếp tự động cập nhật đơn → bếp “Làm xong” → Java “Đã giao món, hoàn tất”. Happy path POS–bếp–POS cơ bản đã chấp nhận, không phải trợ lý chạy lại; không có mã đơn được cung cấp. [File05 §11](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận) là nguồn kết quả hiện hành; Java/Android §8–9 giữ lịch sử trước đó. Không dựng lại hoặc yêu cầu Auth/lặp chu kỳ để xác minh. MQTT/hardware vẫn hoãn.
+Java POS và Android bếp đã có một chu kỳ UI thanh toán → bếp nhận/xong → POS hoàn tất do người dùng xác nhận tại [file05 §11](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận). Không chạy lại để xác minh. UART/TFT mở riêng 19/10/2026; MQTT/dock/RF/loa vẫn hoãn.
 
 ## 2. Bối cảnh/nguồn ưu tiên
 
@@ -19,7 +19,7 @@ hoặc source không tự thành bằng chứng cài APK/Realtime/lifecycle PASS
 
 ## 3. Kiến trúc chạy giai đoạn này
 
-Java UI→Supabase Auth/PostgREST/RPC, Android→Auth/projection/receive/done. Supabase database menu/đơn/bếp, Postgres Changes progress→hai app. ServerPos là vai trò Java, không thêm local HTTP server/PostgreSQL password/JDBC/MySQL/SQLite/Room/offline DB. No MQTT/COM/TFT/RF runtime prerequisite. Payment/complete không thẻ gate; ma_the NULL, no fake hardware.
+Java UI→Supabase Auth/PostgREST/RPC, Android→Auth/projection/receive/done. Supabase chỉ menu/đơn/bếp; không local HTTP server/JDBC/MySQL/SQLite/Room/offline DB. Bổ sung Java→UART→STM32→TFT theo [file09](09_UART_TFT.md) từ 19/10/2026, không prerequisite nghiệp vụ; MQTT/dock/RF vẫn hoãn. Payment/complete không gate thẻ/TFT; ma_the NULL.
 
 ## 4. Công nghệ đã chọn
 
@@ -140,7 +140,7 @@ MQTT Java–dock direct, four topics pos/dock/01/{lenh,phanhoi,sukien,xacnhan}; 
 
 ## 22. Other hardware future
 
-Dock STM32–ESP32 oneblock fixedslots/sensor+staff,Java chooses; thẻ STM8–nRF24L01+ rung/còi/nút; no sạc/pin/kẹt/wrongslot autoidentification. UART jSerialComm STM32TFT framing/encoding/ACK parameters open later; ESP32 loa SePay independent no transfer match automatically. Current Java/Android no UART/RF integration proof.
+UART jSerialComm–STM32F411CEU6–ST7789 đã duyệt hướng A, 115200/8N1, UTF-8 tiếng Việt, phân trang, CRC/ACK theo [hợp đồng v1](../../STM32_HienBill/doc/02_Giao_Thuc_UART.md); [kết quả thực](../../STM32_HienBill/doc/05_Kiem_Chung.md) ghi riêng. Dock STM32–ESP32, thẻ STM8–nRF24L01+ và loa ESP32 SePay vẫn hoãn, không tự ghép thanh toán.
 
 ## 23. Security operational choices
 
@@ -176,7 +176,7 @@ Phân tích học/không học và ảnh nguồn ở file03 §9.1; không có ch
 
 ## 28. Prompt next agent
 
-> Đọc MayPos/doc và source/README hai app đã có. Kết quả hiện hành file05 §11: người dùng đã tự hoàn tất một chu kỳ UI Java xác nhận tiền → bếp tự động cập nhật → bếp làm xong → Java Đã giao món, hoàn tất. Happy path cơ bản đã chấp nhận; không yêu cầu Auth mới hoặc gửi lại RPC/lặp chu kỳ để xác minh, không gán mã đơn cũ cho báo cáo không định danh này. Java/board và giới hạn ở §8–9 là lịch sử; quyền cũ không tự POS complete không còn là thiếu bằng chứng complete của người dùng, cũng không cấp quyền ghi mới. Tiếp tục chỉ các tình huống chưa có bằng chứng theo §10: raw event/reconnect/mất mạng, vòng đời, heartbeat dài hạn, retry/duplicate, admin/history/giữ draft và phiếu Android biến mất sau complete. Giữ RPC/JWT/RLS, payment UUID snapshot, projection không tiền, ready-frame auto receive, done thủ công, Auth RAM-only/log NONE và progress-only Realtime. Snapshot HTTP Android độc lập WSS; SDK giữ Phoenix/heartbeat, guard SDK3.1.4 không engine thứ hai. Config APK đổi phải rebuild/reinstall. Không chat/repo secrets, không suy NO-SOURCE hay một happy path thành toàn dự án PASS; hardware hoãn.
+> Giữ hợp đồng năm bảng/RPC/JWT/RLS, payment UUID snapshot và bếp projection/ready-frame/lifecycle hiện có. Không lặp chu kỳ người dùng tại file05 §11 hoặc tự ghi hosted. UART/TFT hướng A theo file09 và STM32_HienBill/doc; build/debug/COM7/visual phải ghi bằng chứng riêng. MQTT/dock/RF/loa hoãn, không suy ACK hoặc NO-SOURCE thành nghiệm thu toàn bộ. Config Android đổi phải build/cài lại; không đưa secrets vào chat/repo.
 
 Với nhiệm vụ **UI bếp**, dùng [prompt file06 §7](06_Huong_Dan_Viet_Bao_Cao_Va_Prompt.md#7-prompt-tiếp-tục-ui-android-theo-hợp-đồng-thống-nhất)
 và checklist thiết kế file03 §9.5; không coi đó là lệnh chạy mọi thử nghiệm

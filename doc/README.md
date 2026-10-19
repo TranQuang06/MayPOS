@@ -1,12 +1,14 @@
 # Bộ context bàn giao — Dự án POS F&B
 
-## Mục đích và trạng thái ngày 15/10/2026
+## Mục đích và trạng thái ngày 19/10/2026
 
 Tài liệu phục vụ đặc tả và báo cáo tiếng Việt cho đề tài **“Nghiên cứu và phát triển hệ thống máy POS tích hợp loa thông báo chuyển khoản và thẻ rung cho mô hình tự phục vụ trong ngành F&B”**. Phân biệt sản phẩm đã có mã nguồn, bằng chứng đã chạy và phần cứng tương lai; không gọi kế hoạch là kết quả.
 
 Giai đoạn hiện tại: **ONLINE, một POS Java + một Android bếp, Supabase hosted là database nghiệp vụ duy nhất; không dock**. Project `lotjzhpkjjegffhrqvbw` có đúng năm bảng public nghiệp vụ: `danh_muc_mon`, `mon`, `bill`, `chi_tiet_bill`, `tien_trinh_bep`; `private.app_roles` chỉ là dữ liệu phân quyền kỹ thuật. Migration hiện hành: [202610150001_menu_orders_kitchen.sql](../MayPos/supabase/migrations/202610150001_menu_orders_kitchen.sql). Thiết kế tám bảng cũ đã bị thay thế, không có bảng thiết bị/lệnh/lịch sử dock hoặc database phần cứng riêng.
 
 Java đã hiện thực Auth/refresh, menu, giỏ hàng/thanh toán, theo dõi đơn, hoàn tất, lịch sử và quản trị menu; Android bếp Kotlin/Compose đã hiện thực. **USER-CONFIRMED:** người dùng đã hoàn tất một chu kỳ UI bình thường: Java xác nhận nhận tiền → app bếp tự động cập nhật đơn → nhân viên bếp làm xong → Java “Đã giao món, hoàn tất”. Đây là bằng chứng happy path POS–bếp–POS, không phải lượt assistant tự chạy. [Bằng chứng và giới hạn chuẩn, mục 11](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận). Tạo đơn mới không chờ bếp nhận; thẻ NULL, hoàn tất không chờ trả thẻ.
+
+**Mở triển khai UART/TFT:** người dùng duyệt hướng A, Java gửi dữ liệu có cấu trúc cho STM32F411CEU6 vẽ ST7789; USB–UART tại COM7 và ST-Link đã được nối. Tài liệu chuẩn: [firmware](../STM32_HienBill/doc/README.md), [giao thức v1](../STM32_HienBill/doc/02_Giao_Thuc_UART.md), [tích hợp Java](../MayPos/doc/09_UART_TFT.md). Viết tài liệu trước code, sau đó build/debug/testing; không coi kết nối được báo hoặc kế hoạch là kết quả kiểm chứng. Dock/RF/thẻ/loa vẫn hoãn; nghiệp vụ không chờ ACK TFT.
 
 ## Bằng chứng và giới hạn
 
@@ -48,4 +50,4 @@ Nhãn cần dùng: **Đã chốt**, **Đã hiện thực trong mã**, **Bằng c
 
 Java có Supabase publishable key công khai trong [public-config.json](../MayPos/java-pos/src/main/resources/public-config.json), cùng cấu hình [client-config.json](../MayPos/supabase/client-config.json). Đây không phải `service_role`, mật khẩu quản trị hoặc key của Java HTTP server. Quyền thật dựa trên JWT người dùng, RLS và RPC.
 
-> Giữ ONLINE/hosted Supabase-only, năm bảng, một POS Java + một Android bếp, không dock. Người dùng đã xác nhận MỘT chu kỳ: xác nhận nhận tiền → bếp tự động cập nhật → bếp làm xong → Java “Đã giao món, hoàn tất”; xem mục 11 nhật ký kiểm chứng. Không yêu cầu lặp lại chu kỳ hoặc đăng nhập để chứng minh lại. Reconnect/offline/rotation/retry trùng/gỡ đơn ended/admin/lịch sử/hardware vẫn cần bằng chứng riêng. Không gán mã đơn cũ cho chu kỳ mới, không coi NO-SOURCE là tests PASS. Các ghi dữ liệu mới của assistant vẫn cần quyền phù hợp; lần cập nhật docs không chạy code/SQL/network/build/tests.
+> Giữ ONLINE/hosted Supabase-only, năm bảng, một POS Java + một Android bếp, không dock. Happy path người dùng được giữ nguyên, không chạy lại RPC để chứng minh. Nhánh UART/TFT hướng A được mở 19/10/2026, theo tài liệu STM32_HienBill/doc và MayPos/doc/09_UART_TFT.md; kết quả build/debug/COM7/visual ghi riêng trong nhật ký. Dock/RF/thẻ/loa vẫn hoãn. Không suy NO-SOURCE hoặc ACK thành toàn hệ thống PASS; không ghi dữ liệu hosted ngoài quyền.

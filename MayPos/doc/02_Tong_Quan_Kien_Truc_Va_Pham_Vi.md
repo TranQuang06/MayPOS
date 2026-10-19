@@ -4,11 +4,11 @@
 
 ## 1. Bài toán và hai giai đoạn
 
-Khách tự đến quầy đặt/nhận món; thu ngân vẫn nhập bill, tự đối chiếu chuyển khoản và hoàn tất. Một cửa hàng, một POS, một Android ở bếp. Mục tiêu đề tài còn có loa/TFT/dock và dự kiến 3–5 thẻ, **không phải phần cứng đã chế tạo**.
+Khách tự đến quầy đặt/nhận món; thu ngân nhập bill, tự đối chiếu chuyển khoản và hoàn tất. Một cửa hàng, một POS, một Android bếp. Từ 19/10/2026 mở nhánh UART/TFT hướng A; loa/dock và dự kiến 3–5 thẻ vẫn là tương lai.
 
-**Hiện tại:** Java POS và Android bếp đã triển khai/build/chạy thật. Người dùng xác nhận **một chu kỳ UI bình thường hoàn tất**: Java “Xác nhận nhận tiền” → bếp tự động cập nhật đơn → bếp “Làm xong” → Java “Đã giao món, hoàn tất”. Happy path POS–bếp–POS cơ bản đã được chấp nhận; không phải trợ lý chạy lại, không có mã đơn được cung cấp. [File05 §11](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận) ghi bằng chứng và giới hạn; quan sát board ở §9 là lịch sử trước chu kỳ này. Không MQTT/dock/UART/RF runtime.
+**Hiện tại:** Java POS và Android bếp đã triển khai/build/chạy thật; người dùng xác nhận một chu kỳ UI thanh toán → bếp tự cập nhật/nhận → làm xong → POS giao món/hoàn tất. Giữ bằng chứng và giới hạn tại [file05 §11](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận). Nhánh Java → UART → STM32 → TFT triển khai theo [file09](09_UART_TFT.md), kết quả thực ghi riêng trong nhật ký firmware.
 
-**Tương lai:** tích hợp thiết bị thật, vẫn giữ cloud chỉ đơn/menu/bếp. Việc tạm hoãn không xóa mục tiêu phần cứng và không cho phép đẩy dữ liệu/lệnh thiết bị lên database.
+**Tương lai:** MQTT/dock/RF/thẻ/loa tiếp tục hoãn. Cloud chỉ đơn/menu/bếp; không đẩy lệnh hoặc dữ liệu thiết bị vào database.
 
 ## 2. Kiến trúc hiện tại
 
@@ -72,14 +72,14 @@ Android source và cách mở Android Studio/SDK35/Gradle JDK17 hoặc21: [Andro
 
 Admin re-auth mở phiên quản trị menu rõ ràng; logout kết thúc admin, trở về phiên POS hợp lệ hoặc yêu cầu POS đăng nhập lại, không xóa nháp. Không lưu master key hoặc tự admin lần mở sau. SDK versions/pin đầy đủ tại [context](POS_Java_App_Context.md).
 
-## 6. Kiến trúc thiết bị tương lai — không prerequisite hiện tại
+## 6. Kiến trúc thiết bị — TFT mở triển khai, dock/thẻ hoãn
 
-| Khối tương lai | Vai trò/ranh giới giữ lại |
+| Khối | Vai trò/ranh giới |
 |---|---|
 | Mosquitto + HiveMQ MQTT Client | MQTT Java–ESP32 dock trực tiếp, không Android bếp |
 | Dock STM32–ESP32 | Cấp đúng thẻ Java chọn; sensor/nhân viên xác nhận; gọi/dừng RF |
 | Thẻ STM8–nRF24L01+ | Rung/còi/nút dừng, vẫn nhận RF lúc rung; dừng không đồng nghĩa trả |
-| STM32–TFT + jSerialComm | UART hiển thị bill/thông tin thanh toán |
+| STM32–TFT + jSerialComm | Đang triển khai theo hướng A đã duyệt; [hợp đồng UART](../../STM32_HienBill/doc/02_Giao_Thuc_UART.md), không khóa nghiệp vụ khi mất màn hình |
 | ESP32 loa–SePay | Đọc tiền độc lập; không giao dịch vào Java/MQTT/Supabase |
 
 Java tương lai giữ khả dụng/ánh xạ/lần cấp/vòng chọn/cache/thứ tự trong RAM. Không lưu thiết bị lên Supabase, không RPC CAP/GOI/DUNG/TRA. `ma_the` chỉ nhãn, hiện `NULL`; không dựng mapping từ lịch sử. MQTT QoS 1/không retained không bảo đảm exactly-once qua restart. Lắp nguồn/đấu dây/khe/cảm biến/nút/RF/firmware/timeout chưa triển khai và không do bộ này tự chọn.

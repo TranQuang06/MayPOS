@@ -63,6 +63,43 @@ Schema và ba tài khoản đã được người dùng setup theo [database REA
 - Danh mục mới không có UUID chống trùng: khi mất phản hồi, đọc lại trước khi tạo lần nữa; không tự retry create.
 - Đơn đã commit có thể đọc lại sau đăng nhập/restart; nháp chưa thanh toán không được lưu.
 
+## Màn hình hóa đơn UART / TFT
+
+Tích hợp: [09_UART_TFT.md](../doc/09_UART_TFT.md);
+hợp đồng chuẩn: [UART v1](../../STM32_HienBill/doc/02_Giao_Thuc_UART.md).
+Cổng mặc định **COM7**, UART **115200/8N1**, không flow control.
+Đổi cổng bằng **VM option** `-Dpos.serial.port=COM7` trong IntelliJ (không phải program argument).
+Nhãn UART riêng phân biệt mở cổng/chờ ACK/đã ACK/lỗi; không giả báo kết nối thành công.
+ACK chỉ xác nhận firmware đã ghi SPI, không chứng minh hình ảnh TFT hoặc xác nhận tiền.
+
+TFT chỉ nhận giỏ hiện tại: DRAFT đang chọn món, PENDING đang xác nhận,
+UNKNOWN chưa rõ thanh toán, PAID mã/tổng server và đã thanh toán.
+Đơn mới/bỏ nháp/đăng xuất đưa về chờ; xem lịch sử/quản trị hoặc event bếp không ghi đè bill.
+Lỗi UART không khóa bán hàng, không thay UUID hay semantics Supabase/bếp.
+Worker nền gửi snapshot mới nhất, một frame chờ ACK; tự nối lại, heartbeat 2 giây,
+đổi trang 4 giây, NFC/20 ký tự mỗi dòng/10 dòng mỗi trang, giữ đủ món và ghi chú.
+UART chỉ gửi số lượng/tên món và ghi chú; không gửi dòng Giá/Tiền từng món. Tổng tiền giữ ở footer của [UI TFT sáng](../../STM32_HienBill/doc/06_Thiet_Ke_UI.md). Sau cập nhật source, đóng/mở lại Java POS để nạp projection mới; ứng dụng đang chạy không tự hot-reload.
+Đóng app giải phóng cổng. Không chạy smoke và POS cùng lúc vì cổng chỉ có một owner.
+
+**Kiểm chứng 19/10/2026:** `mvn verify` đạt 21 tests; SerialSmoke nhận ACK thực trên COM7 cho các trạng thái và trang bill; JavaFX thật + COM7 đạt 19 kiểm tra với dữ liệu RAM, không ghi cloud. Chưa nghiệm thu ngoại quan TFT vật lý.
+Chi tiết lệnh/kết quả và giới hạn ở [nhật ký STM32](../../STM32_HienBill/doc/05_Kiem_Chung.md).
+
+Smoke thật, độc lập cloud (PowerShell, từ `java-pos/`, sau build):
+
+```powershell
+mvn dependency:build-classpath "-Dmdep.outputFile=target/runtime-classpath.txt" "-DincludeScope=runtime"
+$cp = "target/classes;" + (Get-Content target/runtime-classpath.txt -Raw).Trim()
+java "-Dpos.serial.port=COM7" -cp $cp vn.pos.serial.SerialSmoke
+```
+
+`SerialSmoke [holdSeconds]` mặc định giữ mỗi trạng thái 2 giây (0..60).
+Nó dùng chính transport/projection production và Cart RAM để gửi chờ, draft nhiều trang,
+pending, unknown, paid, Đơn mới; chỉ báo PASS sau ACK đúng SCREEN từng trạng thái/trang.
+Thiếu ACK/NACK gây exit lỗi; không nạp cấu hình cloud, không đăng nhập, không tạo đơn hosted.
+API tích hợp/harness: `BillProjection.from(Cart)`, `Snapshot.screen(index)`,
+`SerialDisplay.submit(snapshot)`, `status()`/callback `Status` có SCREEN tương ứng,
+`close()` không chặn FX và `awaitClosed(ms)` chỉ dùng ở thread CLI/harness.
+
 ## Ảnh món
 
 Chọn ảnh trong quản trị; app sao chép vào thư mục riêng `%USERPROFILE%\.maypos\images`, chỉ lưu tham chiếu tương đối `images/...` vào `mon.anh`. Không sửa/di chuyển ảnh gốc, không tải ảnh bằng service key, không cần Supabase Storage. Android bếp không cần ảnh. Nếu chuyển máy POS, sao chép thư mục `.maypos` hoặc chọn lại ảnh; database không tự đồng bộ file ảnh cục bộ.

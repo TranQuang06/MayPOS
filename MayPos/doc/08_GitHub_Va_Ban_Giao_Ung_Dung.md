@@ -39,6 +39,6 @@ Chu kỳ bình thường POS → bếp → POS đã được người dùng xác
 
 ## 5. Ranh giới bàn giao hiện tại
 
-GitHub quản lý mã nguồn và tài liệu, không phải database thứ hai hoặc kênh gửi lệnh thiết bị. Hệ thống vẫn online một Java POS + một Android bếp, Supabase-only; MQTT/dock/UART/RF/loa hoãn. Việc xuất bản repository không mở thêm triển khai CI/CD, auto-deploy SQL hoặc lưu dữ liệu gọi thẻ.
+GitHub quản lý mã nguồn và tài liệu, không phải database thứ hai hoặc kênh gửi lệnh thiết bị. Hệ thống vẫn online một Java POS + một Android bếp, Supabase-only; UART/TFT được mở 19/10 theo [file09](09_UART_TFT.md), MQTT/dock/RF/loa hoãn. Không commit build output firmware; lưu source, cấu hình, linker/build scripts và tài liệu. Push không auto-deploy SQL.
 
 [Chỉ mục ứng dụng](README.md) · [Quy trình GitHub chung](../../doc/13_Quy_Trinh_GitHub_Va_Phien_Ban.md)

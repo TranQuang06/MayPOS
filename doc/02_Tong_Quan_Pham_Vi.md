@@ -28,12 +28,12 @@ Luồng hiện tại đã hiện thực và có một chu kỳ UI **USER-CONFIRM
 
 Kiểm tra launcher/CartTest/SQL local/hosted workflow ở [kế hoạch](12_Ke_Hoach_Tich_Hop_Danh_Gia.md) chỉ chứng minh lớp tương ứng. Chu kỳ UI mới bổ sung happy path hai app, không phải bằng chứng admin/lịch sử, từng event packet, reconnect/offline/rotation/retry trùng hoặc Android gỡ đơn kết thúc.
 
-### 15.3 Tương lai/hoãn
+### 15.3 UART/TFT mở triển khai; dock/thẻ/loa hoãn
 
-UART Java–STM32–TFT, MQTT Java–dock Mosquitto/HiveMQ, jSerialComm, dock STM32–ESP32, RF nRF24L01+ và thẻ STM8; Java chọn thẻ, cấp sau bếp nhận, thu hồi trước giao món. Giữ quyết định vật lý ở [dock](06_Dock_The_Rung.md), nhưng chỉ quản lý RAM, không bảng/log cloud thiết bị. Không gate dock/thẻ trong ứng dụng hiện tại. Loa ESP32–SePay độc lập cũng hoãn, không tự ghép giao dịch hoặc xác nhận tiền.
+UART Java–STM32–TFT đã mở triển khai từ 19/10/2026 theo hướng A: dữ liệu có cấu trúc UTF-8, STM32 vẽ tiếng Việt; [đặc tả](../STM32_HienBill/doc/02_Giao_Thuc_UART.md). Chỉ MQTT Java–dock Mosquitto/HiveMQ, dock STM32–ESP32, RF nRF24L01+ và thẻ STM8 tiếp tục hoãn. Giữ quyết định vật lý ở [dock](06_Dock_The_Rung.md), chỉ RAM, không bảng/log cloud thiết bị. Không gate dock/thẻ/TFT trong nghiệp vụ. Loa ESP32–SePay độc lập cũng hoãn.
 
 ### 15.4 Ngoài phạm vi
 
 Sửa/hủy đơn đã thanh toán, tự đối soát/hoàn tiền, kho/nhân sự/nhiều chi nhánh/hóa đơn điện tử, bán offline, cloud logs dock, durable recovery/exactly-once sau restart. Không giám sát pin, sạc dock, nhận diện sai khe hoặc xử lý kẹt cơ khí. Tiền mặt/in bill/QR/cảm ứng chưa có bằng chứng hỗ trợ.
 
-Việc tiếp theo là thu bằng chứng còn thiếu cho reconnect/offline/rotation/retry trùng/gỡ đơn ended, heartbeat và UI admin/lịch sử; không yêu cầu lặp lại chu kỳ đã được người dùng xác nhận. Java Realtime đã sửa HTTP401 Bearer upgrade; hardware vẫn hoãn.
+Tiếp tục bằng chứng còn thiếu của hai app mà không lặp happy path đã xác nhận. Nhánh UART/TFT được mở 19/10 theo tài liệu firmware; chỉ dock/RF/thẻ/loa tiếp tục hoãn.

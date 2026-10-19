@@ -77,9 +77,9 @@ Android đóng gói **chỉ** `MayPos/supabase/client-config.json` thành assets
 
 Auth dùng `MemorySessionManager`, tắt auto-load/auto-save storage và SDK logs. Auto-refresh trong RAM có thể tiếp tục khi background; Realtime/auto-receive chỉ chạy theo foreground. Trong refresh tạm lỗi, repository không gửi RPC bằng public-key fallback như JWT; hết phiên thật yêu cầu đăng nhập. Connect/join timeout có retry trong vòng đời còn hoạt động, còn cancellation do stop/logout không được tự nối lại. Khi nâng SDK cần nghiệm thu lại guard theo phiên bản, không thêm offline engine.
 
-## 6. Thiết bị tạm hoãn
+## 6. UART/TFT và thiết bị tiếp tục hoãn
 
-Không RPC CAP/GOI/DUNG/TRA, không broker hoặc schema thẻ cần có để app chạy. ma_the=NULL, không fake card response. Tương lai Java–dock RAM/MQTT độc lập không lưu cloud; session ACK trả không chứng minh database commit. Hardware quyết định còn giữ ở file07 chỉ như hướng tích hợp sau, không test/runtime trong bước này.
+UART/TFT đã mở triển khai 19/10/2026; [hợp đồng nhị phân v1/JSON UTF-8](../../STM32_HienBill/doc/02_Giao_Thuc_UART.md) là giao tiếp cục bộ, không thay schema/RPC/Auth. Không gửi JWT/password/cloud key ra UART. Không RPC CAP/GOI/DUNG/TRA; MQTT/dock/RF/thẻ vẫn hoãn. ma_the=NULL; ACK TFT chỉ xác nhận phần mềm cập nhật trang, không là cloud commit hoặc tiền đã nhận.
 
 ## 7. Bằng chứng và giới hạn
 

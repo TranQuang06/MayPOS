@@ -26,6 +26,8 @@ import vn.pos.core.Domain.Order;
 import vn.pos.core.Domain.OrderDetail;
 import vn.pos.core.Domain.OrderLine;
 import vn.pos.core.Domain.Progress;
+import vn.pos.serial.BillProjection;
+import vn.pos.serial.SerialDisplay;
 
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -50,6 +52,8 @@ public final class PosWindow implements AutoCloseable {
     private final Config config;
     private final SupabaseClient client;
     private final Cart cart = new Cart();
+    private final SerialDisplay serial;
+    private Label serialStatus;
     private final Map<String, Image> images = new HashMap<>();
     private final Set<String> completing = new HashSet<>();
     private final PauseTransition liveDebounce = new PauseTransition(Duration.millis(250));
@@ -107,6 +111,9 @@ public final class PosWindow implements AutoCloseable {
         this.stage = Objects.requireNonNull(stage);
         this.config = Objects.requireNonNull(config);
         client = new SupabaseClient(config);
+        serial = new SerialDisplay(update -> fx(() -> {
+            if (!closed && serialStatus != null) serialStatus.setText(update.text());
+        }));
         stage.setTitle("MayPos — Thu ngân");
         stage.setResizable(true);
         stage.setOnCloseRequest(event -> {
@@ -145,6 +152,7 @@ public final class PosWindow implements AutoCloseable {
     }
 
     private void showLogin() {
+        serial.submit(BillProjection.waiting());
         shell = null;
         VBox brand = new VBox(16, label("MayPos", "brand-title"), label("Quầy thu ngân", "brand-subtitle"),
                 label("Tạo đơn · Xác nhận thanh toán\nTheo dõi bếp · Giao món", "brand-copy"));
@@ -164,7 +172,7 @@ public final class PosWindow implements AutoCloseable {
         login.setId("login-button");
         login.setMaxWidth(Double.MAX_VALUE);
         VBox form = new VBox(12, label("Bắt đầu bán hàng", "page-title"), field("Email", email), field("Mật khẩu", password), login, error,
-                button("Thoát ứng dụng", "secondary", this::requestExit));
+                serialStatusLabel(), button("Thoát ứng dụng", "secondary", this::requestExit));
         form.getStyleClass().add("login-form");
         form.setMaxWidth(430);
         form.setMaxHeight(Region.USE_PREF_SIZE);
@@ -213,7 +221,7 @@ public final class PosWindow implements AutoCloseable {
         liveStatus = label("Trực tiếp: đang kết nối…", "live-status");
         liveStatus.setWrapText(true);
         Label account = label(client.currentEmail(), "nav-account"); account.setWrapText(true);
-        VBox navigation = new VBox(8, brand, label("Quầy thu ngân", "nav-caption"), sales, ordersNavigation, history, managementNavigation, gap, liveStatus, account, reauth, logout, exit);
+        VBox navigation = new VBox(8, brand, label("Quầy thu ngân", "nav-caption"), sales, ordersNavigation, history, managementNavigation, gap, liveStatus, serialStatusLabel(), account, reauth, logout, exit);
         navigation.getStyleClass().add("navigation");
         navigation.setPrefWidth(192); navigation.setMinWidth(192); navigation.setMaxWidth(192);
         for (Node node : navigation.getChildren()) if (node instanceof Button b) b.setMaxWidth(Double.MAX_VALUE);
@@ -289,6 +297,7 @@ public final class PosWindow implements AutoCloseable {
         note.textProperty().addListener((obs, old, value) -> {
             if (cart.isEditable()) {
                 cart.setNote(value);
+                serial.submit(BillProjection.from(cart));
                 if (cancelDraft != null) cancelDraft.setDisable(cart.isEmpty() && value.isEmpty());
             }
         });
@@ -454,6 +463,7 @@ public final class PosWindow implements AutoCloseable {
         showNode(cancelDraft, editable);
         cancelDraft.setDisable(!editable || (cart.isEmpty() && cart.note().isEmpty()));
         updateMenuSelection(lines);
+        serial.submit(BillProjection.from(cart));
     }
 
     private void submitPayment() {
@@ -684,6 +694,7 @@ public final class PosWindow implements AutoCloseable {
         }
         if ((!cart.isEmpty() || !cart.note().isEmpty()) && cart.isEditable() && !confirm(stage, "Đăng xuất và bỏ nháp?", "Đơn nháp chưa thanh toán sẽ bị bỏ.")) return;
         closeAdmin(); liveDebounce.stop(); client.unsubscribe();
+        serial.submit(BillProjection.waiting());
         long epoch = ++session; ++orderRequest; ordersLoading = false; ordersQueued = false;
         shell.setDisable(true);
         client.logout().whenComplete((ignored, failure) -> fx(() -> {
@@ -715,6 +726,7 @@ public final class PosWindow implements AutoCloseable {
                 if (failure != null) result.setText(message(failure));
                 else {
                     dialog.close(); status.setText("Đã đăng nhập lại. Đơn và mã xác nhận không thay đổi.");
+                    serial.submit(BillProjection.from(cart));
                     client.subscribe(() -> fx(() -> { if (valid(epoch)) liveDebounce.playFromStart(); }),
                             text -> fx(() -> { if (valid(epoch)) liveStatus.setText("Trực tiếp: " + text); }));
                     refreshOrders(); refreshMenu();
@@ -999,7 +1011,14 @@ public final class PosWindow implements AutoCloseable {
 
     @Override public void close() {
         if (closed) return;
-        closed = true; ++session; liveDebounce.stop(); closeAdmin(); client.close(); images.clear();
+        closed = true; ++session; liveDebounce.stop(); closeAdmin(); serial.close(); client.close(); images.clear();
+    }
+
+    private Label serialStatusLabel() {
+        serialStatus = label(serial.status().text(), "live-status");
+        serialStatus.setId("uart-status");
+        serialStatus.setWrapText(true);
+        return serialStatus;
     }
 
     private boolean valid(long epoch) { return !closed && epoch == session; }

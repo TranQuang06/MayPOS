@@ -72,4 +72,4 @@ Thẻ STM8–nRF24L01+ có mã, motor rung, còi, nút dừng. Thẻ không nh�
 - Deadline chỉ giới hạn bắt đầu `CAP_THE`/`GOI_THE`/`DUNG_THE`, không cắt bỏ thao tác đã bắt đầu. Giá trị timeout/retry/hiệu lực chưa chọn.
 - Kết quả muộn chỉ đối chiếu bản ghi lệnh RAM trong phiên, không ghi đè trạng thái thẻ/lệnh mới, nhất là khi thẻ đã sang lần cấp khác; không tạo lịch sử lệnh cloud.
 
-Dùng ID cấp làm `ma_lan_cap` có thể, không bắt buộc UUID. Field/version và thông số RF/cảm biến/cơ cấu/rung còn mở. Không lưu bền/cloud logs; không bắt buộc `DONG_BO_DOCK`. Một chu kỳ UI Java–Android đã được người dùng xác nhận; [mục 11](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận). Hardware vẫn hoãn, không suy ra kiểm chứng vật lý từ happy path; ưu tiên phần app còn thiếu như reconnect/offline/lifecycle/retry trùng.
+Dùng ID cấp làm `ma_lan_cap` có thể, không bắt buộc UUID. Field/version và thông số RF/cảm biến/cơ cấu/rung còn mở. Không lưu bền/cloud logs; không bắt buộc `DONG_BO_DOCK`. Happy path Java–Android không chứng minh dock. Dock/RF/thẻ vẫn hoãn; riêng UART/TFT đã mở từ 19/10/2026 theo tài liệu firmware.

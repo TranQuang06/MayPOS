@@ -21,7 +21,7 @@ Cập nhật 15/10/2026. Quyết định mới thay thế thiết kế tám bả
 |---|---|
 | D01 | Java UI điều phối; hosted Supabase-only, năm bảng, không dock hiện tại |
 | D02 | Thu ngân tạo/thu tiền/theo dõi/hoàn tất; chọn/cấp/gọi/dừng thẻ hoãn |
-| D03 | Tương lai: Java UART → STM32–TFT |
+| D03 | Đã duyệt 19/10/2026: Java jSerialComm → UART 115200/8N1 → STM32F411CEU6 → ST7789 172×320; hướng A, UTF-8 tiếng Việt, CRC/ACK, phân trang; [hợp đồng v1](../STM32_HienBill/doc/02_Giao_Thuc_UART.md) |
 | D04 | Tương lai: ESP32–SePay loa độc lập |
 | D05 | Thu ngân tự đối chiếu/xác nhận tiền, không tự ghép ngân hàng |
 | D06 | Android bếp qua projection + RPC nhận/xong; một chu kỳ UI POS–bếp–POS đã được người dùng xác nhận |

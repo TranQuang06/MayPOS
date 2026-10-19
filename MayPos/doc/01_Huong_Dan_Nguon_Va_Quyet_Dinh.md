@@ -4,7 +4,9 @@
 
 ## 1. Nhiệm vụ đã thay đổi
 
-Đề tài vẫn là **“Nghiên cứu và phát triển hệ thống máy POS tích hợp loa thông báo chuyển khoản và thẻ rung cho mô hình tự phục vụ trong ngành F&B”**. Người dùng giao quyền chọn kỹ thuật; schema và cả Java POS/Android bếp đã triển khai. Hiện rà soát/bổ sung tài liệu theo source và nghiệm thu những bước chưa có bằng chứng, **không xây lại database/app từ đầu**. MQTT/phần vật lý tiếp tục hoãn; lệnh “chỉ thảo luận, không chọn phiên bản/schema/Auth/framework/SQL” thuộc giai đoạn cũ.
+Đề tài vẫn là **“Nghiên cứu và phát triển hệ thống máy POS tích hợp loa thông báo chuyển khoản và thẻ rung cho mô hình tự phục vụ trong ngành F&B”**. Java/Android/database đã triển khai, không xây lại. Từ 19/10/2026 mở UART/TFT; MQTT/dock/RF/loa tiếp tục hoãn. Hạn chế “chỉ thảo luận” thuộc giai đoạn cũ và đã được người dùng thay bằng yêu cầu triển khai sau tài liệu.
+
+**Quyết định mới 19/10/2026:** người dùng duyệt hướng A và yêu cầu tài liệu trước code, sau đó triển khai/debug/testing UART/TFT. Java gửi dữ liệu cho STM32F411CEU6 vẽ ST7789; COM7 và ST-Link đã nối. [Đặc tả Java](09_UART_TFT.md), [giao thức chuẩn](../../STM32_HienBill/doc/02_Giao_Thuc_UART.md). Chỉ nhánh này mở lại; MQTT/dock/RF/loa vẫn hoãn, schema/RPC và thanh toán không đổi. Các câu hoãn phần cứng ở lịch sử dưới đây không áp dụng UART/TFT sau quyết định này.
 
 Bộ này sở hữu đặc tả và database implementation tại MayPos/supabase. Project `lotjzhpkjjegffhrqvbw` đã có; người dùng cung cấp ảnh roles/email confirmed và hosted 17 read-only + 25 workflow checks PASS, gồm JWT/RPC. Ảnh Java chứng minh phiên POS/tạo đơn; lỗi Realtime trong ảnh cũ là trước sửa. Sau sửa handshake HTTP401, hosted POS authenticated join và snapshot signal PASS; xem [file05 §8](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#8-sửa-lỗi-realtime-và-nhãn-thanh-toán). Public key không phải quyền quản trị hoặc bằng chứng event delivery.
 
@@ -12,7 +14,7 @@ Bộ này sở hữu đặc tả và database implementation tại MayPos/supaba
 
 ## 2. Thứ tự ưu tiên
 
-1. Quyết định người dùng mới nhất: Java/Android hiện tại, database thật, MQTT/phần vật lý hoãn; kỹ thuật được giao quyền chọn.
+1. Quyết định người dùng mới nhất: giữ Java/Android/database thật, mở UART/TFT hướng A với COM7/ST-Link; MQTT/dock/RF/loa hoãn.
 2. Hợp đồng chốt trong `MayPos/doc/` và migration/API tại [README database](../supabase/README.md).
 3. [Root doc](../../doc/README.md), [context hệ thống](../../doc/POS_FB_System_Context.md) và sổ quyết định gốc cập nhật đồng bộ hợp đồng hiện tại, giữ bối cảnh học thuật/phần cứng tương lai. Hạn chế cũ không sửa root đã được người dùng thay thế.
 4. Tài liệu công nghệ chính thức và metadata artifact đúng phiên bản giải thích API, không thay lựa chọn nghiệp vụ.
@@ -60,7 +62,7 @@ Phiên bản pin đã có trong source/build hai app; Android đã compile, cài
 | Giữ thẻ trước mọi thanh toán | **Không áp dụng hiện tại**; `p_ma_the = null`, nháp không có allocation |
 | Bếp nhận rồi CAP mới cho Đơn mới | Hiện Đơn mới ngay sau thanh toán commit rõ; đơn cũ chờ bếp nhận riêng, không gửi/chờ CAP |
 | Hoàn tất chỉ sau trả thẻ | Hiện `BEP_DA_XONG` + thu ngân bấm; không gating vật lý |
-| MQTT/UART/RF là prerequisite app | Hoãn; không yêu cầu broker/COM/firmware để chạy Java/Android |
+| MQTT/UART/RF là prerequisite app | UART/TFT là nhánh hiển thị được mở 19/10, không prerequisite thanh toán; MQTT/dock/RF vẫn hoãn, không chờ COM/ACK để bán |
 | Cho rằng migration là toàn bộ kiểm chứng hosted | Hosted 17 read-only + 25 workflow PASS và Realtime authenticated join/snapshot signal đã có; vẫn tách backend/join proof khỏi event delivery và UI |
 
 Khi làm phần vật lý tương lai, giữ Java chọn vòng thẻ khả dụng trong RAM, cấp sau bếp nhận, thu hồi trước giao món, không popup hết thẻ, không sạc dock/giám sát pin/kẹt cơ khí. Không ghi thiết bị lên cloud. Đây là mục tiêu tương lai, không điều kiện nghiệm thu hiện tại.

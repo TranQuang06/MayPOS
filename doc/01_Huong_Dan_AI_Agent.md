@@ -2,12 +2,12 @@
 
 [Chỉ mục](README.md) · [Quyết định](03_Quyet_Dinh_Da_Chot.md) · [Điểm mở](10_Diem_Chua_Chot.md)
 
-Cập nhật 15/10/2026. Tài liệu mô tả tiến độ thực tế, không chỉ thiết kế chưa triển khai.
+Cập nhật 19/10/2026. UART/TFT đã được người dùng duyệt triển khai hướng A; xem [hợp đồng firmware](../STM32_HienBill/doc/README.md). Kết quả kiểm chứng phải ghi riêng, không coi quyết định là PASS.
 
 ## 1. Chỉ dẫn tiếp nhận
 
 - Hợp đồng hiện tại là ONLINE, **hosted Supabase project `lotjzhpkjjegffhrqvbw` duy nhất**, một POS Java + một Android bếp. Đúng năm bảng public nghiệp vụ `danh_muc_mon`, `mon`, `bill`, `chi_tiet_bill`, `tien_trinh_bep`; `private.app_roles` là kỹ thuật phân quyền. Không mở lại tám bảng, hosted/self-host hoặc thêm database thiết bị.
-- Giai đoạn hiện tại **không dock/UART/TFT/RF/thẻ**. Thanh toán có `ma_the = NULL`; sau thành công thu ngân nhập đơn mới ngay, không chờ bếp nhận. Hoàn tất cần bếp xong + thu ngân chủ động giao món/hoàn tất, không có gate trả thẻ hoặc nút thẻ giả.
+- Giai đoạn hiện tại bổ sung Java–UART–STM32–TFT, không dock/RF/thẻ. Thanh toán có `ma_the = NULL`; sau thành công thu ngân nhập đơn mới ngay, không chờ bếp nhận hoặc ACK TFT. Hoàn tất cần bếp xong + thu ngân chủ động giao món/hoàn tất, không gate trả thẻ. UART dùng hợp đồng [v1](../STM32_HienBill/doc/02_Giao_Thuc_UART.md), COM7 là cấu hình máy tích hợp.
 - Đọc REST có RLS; ghi qua RPC nguyên tử, kiểm tra transition ở server. Tên/chữ ký/kiểu chính xác theo [migration thực tế](../MayPos/supabase/migrations/202610150001_menu_orders_kitchen.sql), không tự tạo schema/RPC khác.
 - Giá/tên lúc bán là snapshot Java gửi và được giữ; không đặt yêu cầu đọc lại giá menu lúc thanh toán. `ma_xac_nhan` UUID đóng băng trước request; pending/kết quả chưa rõ giữ cùng định danh và snapshot, không thanh toán lần hai bằng UUID mới.
 - Giỏ trước thanh toán ở RAM, hủy chỉ xóa nháp UI; không tạo bill hủy cloud. Sau thanh toán khóa nội dung, không có RPC hủy đơn đã trả tiền.
@@ -15,7 +15,7 @@ Cập nhật 15/10/2026. Tài liệu mô tả tiến độ thực tế, không c
 - Postgres Changes chỉ `tien_trinh_bep`, INSERT/UPDATE gồm cả dấu kết thúc; không subscription active-only. Snapshot mở/reconnect và thay UI là cách đối chiếu, không queue/replay/exactly-once.
 - Java có mã Auth/refresh, giỏ/thanh toán, tiến độ/hoàn tất, lịch sử, quản trị menu; không suy ra mọi UI đã kiểm chứng. JavaServerPos chỉ tên vai trò ứng dụng, không server HTTP local giữ secret.
 - Java dùng public Supabase key + JWT người dùng; không nhúng `service_role`, mật khẩu database hoặc secret vào client. Phiên/mật khẩu/token Auth ở RAM; key công khai không thay RLS/RPC/quyền `pos`, `kitchen`, `admin`.
-- Hardware hoãn: giữ quyết định vật lý học thuật, nhưng trạng thái phân bổ/lệnh/dedup/ACK chỉ RAM, không cloud device logs, không durable recovery hoặc `DONG_BO_DOCK` bắt buộc. Không mất bằng chứng vật lý rồi tự cấp lại.
+- Dock/RF/thẻ/loa hoãn; UART/TFT đang triển khai theo hợp đồng v1. Phân bổ/lệnh/dedup/ACK thiết bị chỉ RAM, không cloud device logs hoặc durable recovery. Không mất bằng chứng vật lý rồi tự cấp lại.
 - Khi dùng GitHub, theo [quy trình chung](13_Quy_Trinh_GitHub_Va_Phien_Ban.md): một repository gốc cho cả hệ thống, pull `--ff-only`, nhánh công việc/PR, review staged diff, không force push hoặc đưa secret/build vào commit. Chỉ push khi người dùng yêu cầu/cho phép.
 - Không chạy lại chu kỳ hoặc ghi dữ liệu nghiệp vụ để xác nhận quan sát người dùng. Đợt cập nhật bằng chứng trước không chạy code/SQL/network/build/test; thao tác GitHub hiện tại theo yêu cầu mới và không tự cấp quyền ghi dữ liệu hosted.
 

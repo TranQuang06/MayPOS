@@ -2,7 +2,7 @@
 
 [Chỉ mục](README.md) · [Quyết định](03_Quyet_Dinh_Da_Chot.md) · [Dữ liệu](09_Du_Lieu_Khai_Niem.md)
 
-Cập nhật 15/10/2026: hosted Supabase, Java–Android đã có một chu kỳ UI USER-CONFIRMED thành công; MQTT/UART/RF hoãn.
+Cập nhật 19/10/2026: hosted Supabase và happy path Java–Android giữ nguyên; mở UART/TFT hướng A, MQTT/dock/RF/loa tiếp tục hoãn.
 
 ## 12.1 Auth, REST và RPC hiện tại
 
@@ -52,8 +52,8 @@ Envelope tương lai có ID/loại/nguồn/đích, bill khi áp dụng, mã th�
 - Trả cần cảm biến + nhân viên + đúng lần cấp, chặn điều khiển lần cũ; sự kiện không expiry trong phiên. Dedup RAM trước so lần cấp, Java ghi nhận RAM rồi ACK `DA_GHI_NHAN`/`TU_CHOI`; không RPC dock/ACK sau cloud commit.
 - Restart mất RAM: không durable/exactly-once, không tự cấp/giải phóng; kiểm tra vật lý thủ công. Không `DONG_BO_DOCK` hoặc recovery engine bắt buộc.
 
-## 12.4 UART/RF/loa — tương lai
+## 12.4 UART/TFT đang triển khai; RF/loa hoãn
 
-Java–STM32–TFT qua UART/jSerialComm hiển thị bill/tổng/thanh toán; baud/framing/encoding/checksum/ACK/bill dài/cuộn/bố cục chưa chốt. ESP32 dock MQTT, STM32 cơ cấu/cảm biến/RF; UART nội bộ là đề xuất. nRF24L01+ gọi/dừng/phản hồi đúng thẻ STM8; không gửi bill/tiền, vẫn nhận khi rung; địa chỉ/kênh/tốc độ/timeout/retry/tầm hoạt động chưa chốt.
+Java–STM32–TFT dùng UART 115200/8N1, dữ liệu JSON UTF-8 trong frame nhị phân v1 có sequence/length/CRC16, ACK sau cập nhật trang qua SPI. Hợp đồng duy nhất tại [02_Giao_Thuc_UART.md](../STM32_HienBill/doc/02_Giao_Thuc_UART.md); pin/clock tại [cấu hình phần cứng](../STM32_HienBill/doc/01_Cau_Hinh_Phan_Cung.md). Java phân trang bill đầy đủ, STM32 vẽ font tiếng Việt, xóa dữ liệu cũ khi mất kết nối. COM7 được người dùng nối, ST-Link dùng nạp/debug; không hardcode rải rác hoặc coi ACK là xác nhận tiền/visual PASS. ESP32 dock MQTT, UART nội bộ dock và RF STM8/nRF24L01+ tiếp tục hoãn.
 
 Loa ESP32–SePay độc lập, không dữ liệu ngân hàng sang Java/Supabase. Không gate phần cứng trong app hiện tại. Nguồn cơ chế: [Realtime](https://supabase.com/docs/guides/realtime/subscribing-to-database-changes), [Securing your API](https://supabase.com/docs/guides/api/securing-your-api); không số đo hiệu năng hoặc bằng chứng mô hình từ các URL này.

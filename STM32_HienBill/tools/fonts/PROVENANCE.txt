@@ -1,0 +1,35 @@
+Bill Mono 8x16 — selected bitmap glyphs from GNU Unifont 16.0.04
+
+Upstream release: 2025-05-31, GNU Unifont authors/contributors, initiated by
+Roman Czyborra in 1998 and maintained by Paul Hardy since 2007.
+See UPSTREAM-README.txt for history and attribution; full upstream licensing
+is retained in COPYING and OFL-1.1.txt. This subset and generated glyph table
+are distributed under SIL Open Font License 1.1 (the upstream font is dual
+licensed under OFL-1.1 and GPLv2+ with font embedding exception).
+
+Original copyright notice from the release BDF:
+Copyright (C) 1998-2025 Roman Czyborra, Paul Hardy, Qianqian Fang,
+Andrew Miller, Johnnie Weaver, David Corbett, Nils Moskopp,
+Rebecca Bettencourt, Minseo Lee, Ho-Seok Ee, et al.
+License: SIL Open Font License version 1.1 and GPLv2+: GNU GPL version 2
+or later with the GNU Font Embedding Exception.
+
+Source bitmap URL:
+https://unifoundry.com/pub/unifont/unifont-16.0.04/font-builds/unifont-16.0.04.hex.gz
+Source/license release:
+https://unifoundry.com/pub/unifont/unifont-16.0.04/unifont-16.0.04.tar.gz
+
+bill-mono-8x16.hex contains 229 selected glyphs: printable ASCII plus the
+complete Vietnamese precomposed alphabet (including Đ/đ and tone variants).
+Each bitmap is copied unaltered: sixteen bytes, top row first, MSB left.
+Selection/subsetting and encoding to C are the only modifications; the
+subset is named Bill Mono 8x16, not an upstream/reserved font name.
+
+Subset SHA256, after universal-newline decoding and ASCII encoding:
+7a93d6cfe599ea94bc7d188e9f698e013dc7dabf0c340bdd5c249d70f2dab70d
+
+Regenerate using Python 3 standard library only:
+python tools/generate_font.py
+The source subset, generated table and accompanying font licenses must be
+retained together when distributing this font/firmware. No Windows font,
+commercial raster or network download is needed for generation/build.

@@ -29,7 +29,7 @@ MQTT đến dock **tạm hoãn**, chưa tạo broker/client integration hoặc s
 
 Thanh toán commit được nhập Đơn mới ngay, bếp receipt/done asynchronous. Hoàn tất thủ công cần order BEP_DA_XONG, Supabase không chứng minh giao món/physical return. Khi nối dock thật sau này, điều kiện UI Java mở rộng, ranh giới thẻ RAM không cloud vẫn giữ.
 
-UART/TFT/RF cũng không prerequisite apps hiện tại; thư viện cũ HiveMQ/jSerialComm và phần cứng giữ là tương lai. Loa không data integration, thu ngân xác nhận thủ công.
+UART/TFT được mở triển khai hướng A từ 19/10/2026, theo [file09](09_UART_TFT.md); không prerequisite thanh toán hoặc thay Supabase. MQTT/HiveMQ/dock/RF vẫn tương lai. Loa không data integration, thu ngân xác nhận tiền thủ công.
 
 ## 3. Bảo mật đơn giản nhưng thực
 
@@ -63,7 +63,7 @@ Hosted Auth health HTTP200/public REST Bill/progress denied HTTP401/42501 đã k
 
 Ảnh người dùng `DH20261015-0002`, Chờ bếp nhận, nhận/xong Chưa có và Hoàn tất khóa là bằng chứng lịch sử trước fix HTTP401. Java đã bỏ HTTP Authorization khỏi upgrade, giữ public key URL/`apikey` và JWT trong join/access_token; hosted POS authenticated join/snapshot signal PASS. Các giới hạn UI receive/done/complete tại thời điểm đó không phủ nhận chu kỳ UI mới người dùng đã hoàn tất (§11); không gán mã đơn cũ cho chu kỳ mới. Tiếp theo chỉ nghiệm thu tình huống còn thiếu ở §10, không coi quyền cũ không tự POS complete là bước người dùng chưa làm; mọi ghi dữ liệu mới ngoài phạm vi vẫn cần được cho phép.
 
-Android không còn là bước viết app hoặc chờ nhập mật khẩu từ đầu. Board đăng nhập/live và phiếu nhận/xong ở §9 là quan sát trước; nay người dùng đã hoàn tất happy path UI (§11). Tiếp tục chỉ các tình huống còn thiếu ở §10, không gửi lại RPC hoặc yêu cầu Auth để xác nhận kết quả đã báo. Quyền cũ cho trợ lý nhận/làm xong một đơn nhưng không tự POS complete là lịch sử; complete đã được người dùng tự làm, không phải việc còn dang dở. Mọi ghi dữ liệu mới ngoài phạm vi vẫn cần được cho phép; một happy path không phải toàn bộ dự án PASS, hardware vẫn hoãn.
+Android đã có happy path UI được người dùng xác nhận (§11); không yêu cầu Auth/RPC lại để xác minh. Các trường hợp còn thiếu theo §10 giữ nguyên, mọi ghi hosted mới cần quyền phù hợp. UART/TFT mở 19/10/2026 và kiểm chứng riêng; MQTT/dock/RF/loa vẫn hoãn, không suy một happy path thành toàn dự án PASS.
 
 ## 7. Tương lai thiết bị — giữ quyết định, chưa triển khai
 

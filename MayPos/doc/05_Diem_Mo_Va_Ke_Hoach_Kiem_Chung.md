@@ -52,7 +52,7 @@ Các assertions SQL/test fixture không chứng minh WebSocket event delivery. H
 3. Java handshake Realtime HTTP401 đã sửa; người dùng xác nhận hết lỗi và nay **một chu kỳ POS–bếp–POS bình thường đã thành công** theo mục11. Không yêu cầu đăng nhập hoặc gửi lại RPC để xác nhận.
 4. Tiếp tục các mục chưa được chứng minh: reconnect/mất mạng, foreground/rotation/process death, nhấn lặp/timeout, admin menu/lịch sử/giữ draft và các cấu hình thiết bị cần nghiệm thu.
 5. Nếu cần kiểm chứng việc Android loại đơn sau POS hoàn tất, raw event INSERT/UPDATE/ended hoặc đo độ trễ, ghi nhận riêng; báo cáo chu kỳ mới chưa mô tả trực tiếp các chi tiết này.
-6. Hardware vẫn hoãn; chu kỳ phần mềm thành công không tự chứng minh MQTT/dock/UART/RF/loa hoặc cho phép triển khai chúng nếu chưa có yêu cầu.
+6. Từ 19/10/2026 người dùng đã duyệt UART/TFT hướng A và cho triển khai/debug/testing với COM7/ST-Link. Xem [file09](09_UART_TFT.md) và [nhật ký kiểm chứng](../../STM32_HienBill/doc/05_Kiem_Chung.md). MQTT/dock/RF/loa vẫn hoãn; chu kỳ phần mềm trước không là bằng chứng hardware mới.
 
 ## 5. Ngoại lệ tối thiểu cho app
 
@@ -74,7 +74,7 @@ Không đào sâu multi-POS/server, offline/local DB, recovery phân tán, excep
 - Java/Android đã resolve và compile các dependency pin. Android build bằng JDK21.0.9, bytecode target17; minSDK26/compileSDK35/targetSDK35, chạy login quan sát trên emulator API36. Đây không phải proof mọi phiên bản Android hoặc thiết bị thật.
 - Android hiện có **APK debug**, chưa có bản release ký để phân phối/store. Java chạy qua Maven/JDK21, chưa đóng gói installer/JRE. Reset mật khẩu và ký phát hành là thao tác operator, không đưa mật khẩu/signing secret vào source/chat.
 - Còn nghiệm thu các tình huống lỗi/lifecycle và chức năng ngoài chu kỳ bình thường, không còn yêu cầu chứng minh lại cơ bản nhận đơn → làm xong → hoàn tất hai app. Không gọi báo cáo một chu kỳ là benchmark hoặc Android unit tests PASS; `testDebugUnitTest` ban đầu vẫn NO-SOURCE.
-- MQTT/COM/UART/RF/MCU/sensor/return session ở tương lai, không cần giải quyết để triển khai hai app hiện tại.
+- MQTT/dock/RF/sensor/return session vẫn tương lai; UART/TFT mở riêng theo quyết định 19/10, không prerequisite nghiệp vụ hai app.
 
 ## 7. Smoke Java đã quan sát
 
@@ -140,7 +140,7 @@ flowchart LR
 
 Chu kỳ xác nhận phần tích hợp nghiệp vụ **POS → bếp → POS** trong điều kiện kiểm thử bình thường; không còn chỉ có source/build, trạng thái UI rời rạc hoặc probe join. Không gán chu kỳ này cho `DH20261015-0002`, `0003`, `0004` hay mã khác: người dùng chưa cung cấp mã đơn/số tiền/thời điểm/thiết bị cụ thể cho lần kiểm thử này, không cần hỏi lại những metadata đó để ghi tiến độ.
 
-**Giới hạn còn lại:** chưa có trace riêng để khẳng định từng loại event INSERT/UPDATE/ended, exactly-once, số đo độ trễ, heartbeat dài hạn/reconnect, mất mạng/timeout/nhấn lặp, foreground/rotation/process death, mọi layout/thiết bị, admin/lịch sử/giữ draft. Người dùng chưa nêu riêng việc đơn biến mất khỏi board Android sau POS hoàn tất; không tự đánh dấu phần đó PASS. Chưa có bằng chứng MQTT/dock/UART/RF/loa, bản release hoặc nghiệm thu tải.
+**Giới hạn của chu kỳ phần mềm trước:** chưa có trace riêng từng event/reconnect/ended, đo latency/heartbeat/lifecycle/retry/layout/admin/lịch sử hoặc removal Android sau complete; không tự đánh dấu PASS. Kết quả UART/TFT mới không gộp vào chu kỳ này, xem [nhật ký firmware](../../STM32_HienBill/doc/05_Kiem_Chung.md). MQTT/dock/RF/loa/release/tải vẫn cần bằng chứng riêng.
 
 Không chạy lại login, nhận/xong/complete, SQL migration hoặc tạo/xóa đơn để “xác nhận” quan sát người dùng. Không đổi các số kiểm tra đã ghi nhận (37 SQL, 17+25 hosted, 11 Java); đây là **một báo cáo kiểm thử thủ công end-to-end mới**, không tăng số unit tests. Giới hạn “không POS complete” trước đây chỉ áp dụng cho lượt thao tác của trợ lý, không phủ nhận việc chủ hệ thống đã tự hoàn tất chu kỳ; báo cáo này cũng không mặc nhiên cấp quyền cho trợ lý thực hiện thêm ghi dữ liệu trong tương lai.
 
@@ -273,3 +273,10 @@ TalkBack, mọi độ dài tối đa, mọi API/thiết bị hoặc phiên relea
 Sau dọn harness: `:app:assembleDebug` BUILD SUCCESSFUL, cài APK sản phẩm Success,
 MainActivity mở COLD với Status: ok. APK sản phẩm không chứa runner/fixture;
 không nhập mật khẩu hoặc gửi request nghiệp vụ hosted trong lượt này.
+
+## 14. Tích hợp UART/TFT ngày 19/10/2026
+
+Người dùng duyệt hướng A; tài liệu được cập nhật trước code. Java đã có jSerialComm2.11.2 và production projection/transport; firmware STM32F411CEU6 đã build Makefile/CubeIDE, nạp và verify ST-Link. `mvn verify` đạt21 tests (10 UART/projection mới), SerialSmoke nhận ACK thực trên COM7; JavaFX thật với giỏ RAM/loopback đạt19 kiểm tra, không Auth/ghi hosted. Đã kiểm tra protocol lỗi/Unicode/biên trên MCU, timeout đọc RAM qua ST-Link, cổng bận rồi phục hồi và100 cập nhật trang.
+
+Nguồn bằng chứng và giới hạn duy nhất: [nhật ký firmware](../../STM32_HienBill/doc/05_Kiem_Chung.md); sử dụng theo [file09](09_UART_TFT.md). Không cộng smoke UI vào số unit tests hoặc chu kỳ hosted trước. Chưa có ảnh TFT vật lý để xác nhận offset/rotation/màu/dấu, chưa thử USB unplug/mất nguồn thật hay vận hành nhiều giờ. Dock/RF/thẻ/loa vẫn hoãn; Supabase/RPC/Android không bị thay đổi bởi nhánh này.
+

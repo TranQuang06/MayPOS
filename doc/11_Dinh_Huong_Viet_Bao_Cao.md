@@ -11,7 +11,7 @@ Tên đề tài/mục tiêu học thuật giữ như [README](README.md). Theo c
 | Chương | Nội dung có cơ sở viết |
 |---|---|
 | 1. Tổng quan | Bài toán tự phục vụ tại quầy, một POS/một bếp; mục tiêu phần cứng 3–5 thẻ tương lai, phạm vi hiện tại không dock |
-| 2. Cơ sở lý thuyết/công nghệ | JavaFX/Maven/Jackson/JDK HTTP–WebSocket, Supabase hosted/Postgres/Auth/REST/RPC/RLS/Realtime; MQTT/UART/RF/STM32–STM8–ESP32/SePay chỉ công nghệ tương lai, dẫn nguồn cơ chế |
+| 2. Cơ sở lý thuyết/công nghệ | JavaFX/Maven/Jackson/JDK HTTP–WebSocket, Supabase hosted/Auth/REST/RPC/RLS/Realtime; UART/STM32/ST7789 theo hợp đồng đã duyệt 19/10; MQTT/RF/STM8/ESP32/SePay tiếp tục là tương lai |
 | 3. Phân tích và thiết kế | Năm bảng thực tế, kỹ thuật `private.app_roles`, snapshot/UUID thanh toán, Android projection/nhận–xong, hoàn tất thu ngân; tách thiết kế phần cứng RAM/no cloud logs |
 | 4. Xây dựng và thử nghiệm | Mã Java/backend/Android, kết quả kiểm tra từng lớp, ảnh lỗi lịch sử và fix handshake; một chu kỳ UI do người dùng xác nhận, không assistant tự chạy |
 | 5. Kết luận/hướng phát triển | Happy path cơ bản đạt theo người dùng; reconnect/offline/rotation/retry trùng/gỡ đơn ended/admin/lịch sử/heartbeat/hardware còn cần bằng chứng riêng |

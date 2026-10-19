@@ -6,7 +6,7 @@ Cập nhật **15/10/2026**. Context hiện hành cho đặc tả/báo cáo ti�
 
 **Hợp đồng hiện tại:** ONLINE, một POS Java + một Android bếp; hosted Supabase project `lotjzhpkjjegffhrqvbw` là database duy nhất. Năm bảng public nghiệp vụ `danh_muc_mon`, `mon`, `bill`, `chi_tiet_bill`, `tien_trinh_bep`; `private.app_roles` kỹ thuật phân quyền `pos`, `kitchen`, `admin`, không bảng nghiệp vụ thứ sáu. Schema/RPC chính xác theo [migration](../MayPos/supabase/migrations/202610150001_menu_orders_kitchen.sql). Thiết kế tám bảng đã bị thay thế, không cloud logs/private hardware DB hoặc bảng dock/lệnh/phân bổ.
 
-Java và Android Kotlin/Compose đã có mã. **USER-CONFIRMED:** người dùng hoàn tất MỘT chu kỳ UI bình thường: Java xác nhận nhận tiền → app bếp tự động cập nhật đơn → nhân viên bếp làm xong → Java “Đã giao món, hoàn tất”. [Mục 11 — bằng chứng chuẩn và giới hạn](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận). Không assistant tự chạy, không có order ID/thời điểm/thiết bị/số đo được cung cấp. Không dock/UART/TFT/RF/thẻ: thanh toán thẻ NULL, đơn mới ngay không chờ nhận; hoàn tất không gate trả thẻ.
+Java và Android đã có một chu kỳ UI POS–bếp–POS được người dùng xác nhận; [bằng chứng chuẩn](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận). Từ 19/10/2026 mở UART/TFT hướng A; [hợp đồng firmware](../STM32_HienBill/doc/README.md). Không dock/RF/thẻ: thanh toán thẻ NULL, đơn mới không chờ bếp nhận/TFT ACK; hoàn tất không gate trả thẻ.
 
 ## 1. Chỉ dẫn cho AI agent tiếp nhận
 
@@ -31,7 +31,7 @@ Một cửa hàng/quầy/bếp, thu ngân tạo đơn/đối chiếu tiền/giao
 
 Sổ D01–D23 đầy đủ tại [03](03_Quyet_Dinh_Da_Chot.md). D01/D02 cập nhật hosted/five-table/no-dock; D05 thu ngân tự đối chiếu tiền; D06 Android Supabase projection/nhận–xong; D19 hủy nháp RAM; D20 paid khóa nội dung; D21 hiện tại hoàn tất sau bếp xong/giao món, gate thu hồi chỉ tương lai.
 
-D03/D04/D07–D18/D22–D23 phần vật lý giữ nguyên giá trị học thuật nhưng có phạm vi **tương lai**: UART/TFT, loa độc lập, MQTT Java–dock, một khối STM32–ESP32, thẻ STM8–nRF24L01+ mã/khe cố định, Java chọn vòng, cảm biến/nút nhân viên, gọi/dừng, không sạc/pin/kẹt, không gán trùng. D18 cấp sau nhận bếp không được dùng chặn tạo đơn mới hiện tại.
+D03 mở triển khai UART/TFT từ 19/10/2026. D04/D07–D18/D22–D23 về loa độc lập, MQTT Java–dock, STM32–ESP32, thẻ STM8–nRF24L01+, chọn/cấp/gọi/dừng/trả vẫn là tương lai. D18 cấp sau bếp nhận không được dùng chặn đơn mới hiện tại.
 
 RPC nguyên tử/idempotent và Postgres Changes chỉ tiến trình đã chọn; Auth/JWT/RLS, hosted, schema/chữ ký RPC và Java client đã hiện thực, không còn “chưa chọn”.
 
@@ -104,9 +104,9 @@ Java–Mosquitto/HiveMQ–ESP32 dock, JSON/QoS 1/no retained. Bốn topic giữ 
 
 Envelope giữ ID/loại/nguồn/đích, bill khi áp dụng, mã thẻ/lần cấp/thời điểm/hiệu lực/thứ tự/payload; field/version còn mở. Retry cùng ID/payload/thứ tự; gọi lại chủ động lệnh mới. Gọi/dừng/gọi lại chung thứ tự tăng theo lần cấp; dừng được lúc gọi chờ. Tra kết quả RAM trước deadline; deadline chỉ giới hạn bắt đầu, không hủy đã bắt đầu; kết quả muộn không đè lần mới. Từ chối RF có thể `SAI_LAN_CAP`, `LENH_CU`, `HET_HIEU_LUC`, `XUNG_DOT_THU_TU`, `THE_CHUA_CAP`, `THE_DA_THU_HOI`. ID cấp có thể làm ma_lan_cap, không bắt buộc UUID. Không lưu bền/log cloud/lịch sử lệnh, không exactly-once sau restart.
 
-### 12.3 UART/RF — hoãn
+### 12.3 UART/TFT hướng A; RF hoãn
 
-Java–STM32–TFT UART/jSerialComm hiển thị bill/tổng/thanh toán; baud/framing/encoding/checksum/ACK/bill dài/cuộn chưa chốt. Dock một khối STM32–ESP32: ESP32 MQTT, STM32 cơ cấu/cảm biến/nRF24L01+; UART nội bộ đề xuất. RF đúng thẻ không bill, địa chỉ/kênh/tốc độ/timeout/retry/tầm hoạt động chưa chọn. Không sạc/pin/kẹt/nhận diện sai khe.
+Java–STM32F411CEU6–ST7789 UART/jSerialComm dùng [giao thức v1](../STM32_HienBill/doc/02_Giao_Thuc_UART.md): 115200/8N1, frame nhị phân/JSON UTF-8/CRC16/ACK, font tiếng Việt, bill phân trang. COM7 và ST-Link được nối cho tích hợp; [kết quả thực](../STM32_HienBill/doc/05_Kiem_Chung.md) tách khỏi quyết định. Dock STM32–ESP32, MQTT/RF/thẻ vẫn hoãn.
 
 ## 13. Loa SePay độc lập — hoãn
 
@@ -126,11 +126,11 @@ Không `TheRung`, `LenhHeThong`, `CauHinh` hoạt động; kỹ thuật `private
 
 ## 15. Phạm vi/giới hạn
 
-Mã Java có Auth/refresh/async UI/menu/giỏ/thanh toán UUID snapshot, progress/complete/history ngày Việt Nam/admin menu-danh mục-ẩn-ảnh local tách auth. UI có mã không bằng chứng tất cả đã chạy. Không paid edit/cancel/refund, bank auto-match, quản lý kho/nhân sự/chi nhánh/hóa đơn điện tử, MySQL/SQLite/database riêng/ghi kép/offline engine/MQTT bếp. Tiền mặt/in bill/QR/cảm ứng chưa bằng chứng hỗ trợ. Hardware/loa hoãn, RAM only/no cloud logs/no durable recovery.
+Java có Auth/refresh/async UI/menu/giỏ/payment UUID snapshot/progress/complete/history/admin tách Auth. Không paid edit/refund, tự ghép tiền, kho/nhân sự/chi nhánh/offline/database thứ hai. UART/TFT mở triển khai theo hợp đồng v1; dock/RF/thẻ/loa vẫn hoãn, trạng thái thiết bị RAM/no cloud logs/no durable recovery.
 
 ## 16. Điểm chưa chốt/chưa kiểm chứng
 
-Java HTTP401 Bearer upgrade đã sửa; hosted join/snapshot signal PASS đã ghi nhận. Một chu kỳ UI POS–bếp–POS đã được người dùng xác nhận, không còn gap chờ đăng nhập/nhận/xong/hoàn tất happy path. Còn packet INSERT/UPDATE/ended riêng, reconnect/heartbeat, offline/mất mạng/background/rotation/process death/retry trùng/gỡ đơn ended, admin/lịch sử/giữ draft/layouts. Backup/vận hành/installer/ngưỡng đo chưa đủ; hardware 06–08 vẫn hoãn. Không mở lại stack/hosted/Auth/schema/RPC/năm bảng. [Điểm mở](10_Diem_Chua_Chot.md).
+Happy path POS–bếp–POS và fix HTTP401 đã có bằng chứng trước; còn raw event/reconnect/heartbeat/lifecycle/retry/removal/admin/history/layouts chưa đủ bằng chứng riêng. UART/TFT đã chốt hợp đồng và ghi kết quả mới tại nhật ký firmware; dock/RF/thẻ/loa tiếp tục hoãn. Không mở lại stack/hosted/Auth/schema/RPC/năm bảng.
 
 ## 17. Định hướng báo cáo
 
@@ -142,7 +142,7 @@ Kết quả đã ghi nhận trước đó: launcher build SUCCESS/8 CartTest PAS
 
 **Ảnh lịch sử trước fix/chu kỳ:** Launcher trong IntelliJ, thu ngân `thungan@gmail.com` tạo `DH20261015-0002`, 05:00 15/10/2026, 7 × Mì tôm/70.000đ/không ghi chú; chờ bếp nhận, nhận/xong chưa có, Hoàn tất khóa, Realtime “Không kết nối được cập nhật trực tiếp. Đang thử lại...”. Ảnh khác xác nhận `DH20261015-0003`, 1 × Mì tôm/10.000đ. Không gán các mã này cho chu kỳ mới vì người dùng không cung cấp định danh. Hosted join/snapshot signal là bằng chứng riêng trước chu kỳ. Nhãn PAID đã sửa “Đang xác nhận…” → “Đã thanh toán”, disabled; JavaFX RAM-fixture smoke đã ghi nhận PASS, không ghi nghiệp vụ/không thay hosted UI.
 
-Chạy IDE dùng JDK21/Maven loaded, main `vn.pos.Launcher`, working directory `MayPos/java-pos`, không args; không cần scripts/JavaFX SDK tải tay. Android Kotlin2.1.20/Compose BOM2025.04.01, AGP8.9.2/Gradle8.11.1, supabase-kt3.1.4/Ktor3.1.2/OkHttp; min26/compile-target35, Gradle host JDK21, bytecode17. Auth RAM-only/log NONE, không DB/Room/offline/thẻ/MQTT. Phone tabs/tablet từ840dp hai cột chưa chứng minh cả hai layout. `testDebugUnitTest` ban đầu `NO-SOURCE`, không tests PASS. Sau happy path đã được người dùng xác nhận, tiếp tục phần reconnect/offline/lifecycle/retry trùng/gỡ đơn ended và UI admin/lịch sử; hardware vẫn hoãn. Không build/test/network trong cập nhật docs. [Kế hoạch](12_Ke_Hoach_Tich_Hop_Danh_Gia.md).
+Chạy Java bằng JDK21/Maven, main vn.pos.Launcher, working directory MayPos/java-pos; UART COM7 đổi qua -Dpos.serial.port. Android giữ stack đã pin, Auth RAM-only và không local DB/MQTT/thẻ. Lịch sử NO-SOURCE không là tests PASS. Không lặp happy path người dùng; nhánh UART/TFT có quyền build/debug/testing riêng không ghi hosted, dock/RF/thẻ/loa vẫn hoãn.
 
 Chưa số đo độ trễ/tỷ lệ/ngưỡng toàn hệ thống. Bỏ MQTT bếp không tự chứng minh nhanh/nhẹ; tương lai đo riêng commit→hiển thị/nhận, xong→Java, reconnect→snapshot, phần cứng mới đo cấp→cảm biến/gọi→RF với cấu hình/số lượt thật.
 

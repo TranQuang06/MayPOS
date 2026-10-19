@@ -1,6 +1,6 @@
 # POS Java và Android bếp — hợp đồng triển khai
 
-Bản 4.2, cập nhật 15/10/2026. Bộ này ghi source/build, bằng chứng UI và **một chu kỳ POS–bếp–POS bình thường đã được người dùng xác nhận thành công**; không suy thành mọi tình huống, thiết bị hoặc phần cứng đã nghiệm thu.
+Bản cập nhật 19/10/2026: giữ bằng chứng một chu kỳ POS–bếp–POS đã được người dùng xác nhận; mở triển khai UART/TFT hướng A theo [file09](09_UART_TFT.md). Quyết định/kế hoạch không là kết quả chạy thật; xem [nhật ký firmware](../../STM32_HienBill/doc/05_Kiem_Chung.md).
 
 ## 1. Phạm vi hiện tại
 
@@ -17,7 +17,7 @@ Bản 4.2, cập nhật 15/10/2026. Bộ này ghi source/build, bằng chứng U
 - Supabase Auth email/password với vai trò kỹ thuật `pos`, `kitchen`, `admin`; quản trị menu bằng đăng nhập lại tài khoản admin, thay hoàn toàn “key quản trị” mơ hồ. Không quản lý nhân sự/phân ca.
 - REST để đọc có RLS; RPC để ghi nguyên tử. Java gửi snapshot món/tên/giá/lượng, server tính tổng, không so giá menu. `ma_xac_nhan` UUID ổn định chống thanh toán trùng.
 - Android đọc projection không tiền, nhận đơn sau khi sẵn sàng hiển thị và làm xong do nhân viên bấm. Postgres Changes chỉ `tien_trinh_bep`; subscribe rồi snapshot khi mở/kết nối lại.
-- **MQTT/dock, UART/TFT, RF/thẻ và lắp đặt vật lý được hoãn.** Hiện thanh toán gửi `p_ma_the = null`; không giữ thẻ, không chờ cấp/trả, không kiểm tra broker/COM để bán. Thu ngân hoàn tất thủ công sau `BEP_DA_XONG`, không có điều kiện trả thẻ giả.
+- **UART/TFT được mở riêng từ 19/10/2026**, Java gửi dữ liệu có cấu trúc, STM32 vẽ tiếng Việt. MQTT/dock, RF/thẻ và loa tiếp tục hoãn. Thanh toán vẫn `p_ma_the = null`, không giữ/cấp/trả thẻ, không chờ COM/TFT ACK để bán hoặc hoàn tất.
 - Không bán offline, DB nghiệp vụ thứ hai, ghi kép, dashboard doanh thu, tự xác nhận ngân hàng, sửa/hủy đơn đã thanh toán hoặc recovery phân tán.
 
 ## 2. Thứ tự đọc
@@ -33,6 +33,7 @@ Bản 4.2, cập nhật 15/10/2026. Bộ này ghi source/build, bằng chứng U
 | [06 — Báo cáo và prompt](06_Huong_Dan_Viet_Bao_Cao_Va_Prompt.md) | Cách ghi bằng chứng, handoff UI §3.1 và prompt tiếp tục Kitchen §7, không mở lại lựa chọn/API |
 | [07 — Hợp đồng Supabase](07_Dinh_Huong_Supabase_ServerPos.md) | Cutover, bảo mật và ranh giới trách nhiệm |
 | [08 — GitHub và bàn giao](08_GitHub_Va_Ban_Giao_Ung_Dung.md) | Quy trình Git dùng chung, checklist source/config/build/DB cho hai app |
+| [09 — UART/TFT](09_UART_TFT.md) | Tích hợp Java, COM7 cấu hình được, vòng đời bill/trạng thái và giới hạn kiểm chứng |
 | [Hướng dẫn database](../supabase/README.md) | Migration SQL, tạo hosted project, Auth UUID/gán role, triển khai và kiểm chứng DB |
 | [Chạy Java POS](../java-pos/README.md) | Launcher Windows, cấu hình công khai, thao tác bán hàng/menu, phạm vi và ngoại lệ |
 | [Chạy Android bếp](../android-kitchen/README.md) | Android Studio, SDK35, Gradle JDK17/21, đăng nhập kitchen riêng tư và trách nhiệm source |

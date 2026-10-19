@@ -8,6 +8,8 @@ Một POS Java và một Android bếp online qua Supabase là phạm vi hiện 
 
 Phần thiết bị tương lai giữ ranh giới không lưu database theo [file 07](07_Dinh_Huong_Supabase_ServerPos.md); không áp điều kiện thu hồi thẻ vào RPC hiện tại.
 
+Từ 19/10/2026 bổ sung màn hình khách UART/TFT theo [file09](09_UART_TFT.md): DRAFT/PENDING/UNKNOWN/PAID được phản chiếu, bill đã trả giữ đến Đơn mới; không để sự kiện bếp hoặc xem lịch sử ghi đè bill khách hiện tại. Không chờ ACK để thanh toán/đơn mới/hoàn tất.
+
 ## 2. Màn hình POS
 
 - Đăng nhập tài khoản kỹ thuật POS bằng Supabase Auth. UI đăng nhập lỗi rõ, không dùng service_role để bỏ qua quyền.

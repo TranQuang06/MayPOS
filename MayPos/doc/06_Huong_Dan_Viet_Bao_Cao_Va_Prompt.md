@@ -26,7 +26,7 @@ Năm nghiệp vụ public + private.app_roles kỹ thuật không phải thay đ
 | Chương | Nội dung và bằng chứng |
 |---|---|
 | Tổng quan | Một quầy/Android bếp, online đơn/menu/bếp, mục tiêu phần cứng tương lai |
-| Công nghệ | Java21/JavaFX/Maven, Kotlin/Compose, hosted Supabase/Auth/PostgREST/RPC/Postgres Changes, vai trò tương lai MQTT/UART |
+| Công nghệ | Java21/JavaFX/Maven, Kotlin/Compose, hosted Supabase/Auth/PostgREST/RPC/Postgres Changes; UART/TFT theo hợp đồng 19/10, MQTT/dock/RF vẫn tương lai |
 | Thiết kế | Schema năm bảng+role kỹ thuật, snapshots/idempotency, quyền projection, UI/re-auth admin, luồng không dock |
 | Xây dựng/thử nghiệm | Local37, hosted17/25; Java tạo đơn/join và11 Maven tests theo §8; Android build/cài/chạy/board nhận-xong theo §9; thêm một happy path UI người dùng xác nhận theo §11, không phải tests mới hoặc Android tests PASS |
 | Kết luận | Happy path UI cơ bản đã được người dùng xác nhận (§11); tiếp tục raw event/reconnect, vòng đời, retry/duplicate, admin/history và các UI còn lại theo §10; không suy toàn dự án PASS; hardware sau |
@@ -43,6 +43,7 @@ Năm nghiệp vụ public + private.app_roles kỹ thuật không phải thay đ
 - Dùng stable UUID/payment snapshot đóng băng khi pending; same ID same input return old, conflict không âm thầm overwrite. Không compare current menu.
 - UI paid bill immutable, menu admin only, kitchen no money/no POS writes. Re-auth admin logout phải hết admin mà không mất draft, không master key hardcode/service role.
 - Giai đoạn hiện tại không thẻ/dock gating, ma_the NULL; manual complete sau bếp done/giao món, không fake returned/called labels hoặc mocks báo đã tích hợp.
+- Nhánh UART/TFT được người dùng mở 19/10/2026; theo [file09](09_UART_TFT.md) và [giao thức v1](../../STM32_HienBill/doc/02_Giao_Thuc_UART.md). Đọc nhật ký kiểm chứng thực, không dùng ACK thay ảnh TFT hoặc kết quả thanh toán.
 - Subscription chỉ tien_trinh_bep, cho event kết thúc; accepted join/rejoin yêu cầu snapshot. Android còn đọc snapshot HTTP đầu/Refresh độc lập với WSS; không queue offline/event engine hoặc dùng live badge để thay health API.
 - Khi app feature thực sự implement, smoke bề mặt/REST/WSS thật; không lấy SQL test thay UI verification.
 
@@ -82,7 +83,7 @@ Năm nghiệp vụ public + private.app_roles kỹ thuật không phải thay đ
 
 ## 6. Prompt triển khai dùng trực tiếp
 
-> Đọc MayPos/doc và source/README hai app đã có. Kết quả hiện hành theo file05 §11: người dùng đã tự hoàn tất một chu kỳ UI Java xác nhận tiền → bếp tự động cập nhật → bếp làm xong → Java Đã giao món, hoàn tất. Happy path cơ bản đã chấp nhận; không dựng lại, yêu cầu Auth mới, gửi lại RPC hoặc lặp chu kỳ để xác minh. Không có mã đơn cho báo cáo mới. Ảnh/join/board ở §8–9 và quyền cũ cho trợ lý receive/done một đơn nhưng không POS complete là lịch sử, không phải bước complete còn thiếu. Tiếp tục các tình huống chưa có bằng chứng theo §10: raw INSERT/UPDATE/ended, reconnect/mất mạng, background/rotation/process death, heartbeat dài hạn, retry/duplicate, admin/history và UI còn lại; việc phiếu Android biến mất sau complete chưa được báo. Ghi dữ liệu mới ngoài phạm vi vẫn cần cho phép. Giữ hợp đồng RPC/JWT/RLS, payment snapshot/UUID, projection không tiền và hardware hoãn; không suy Android NO-SOURCE hay một happy path thành mọi tests/toàn dự án PASS.
+> Đọc MayPos/doc và source hiện có, giữ happy path POS–bếp–POS do người dùng xác nhận tại file05 §11; không lặp login/RPC/SQL để chứng minh. Giữ năm bảng, Auth/JWT/RLS, payment snapshot/UUID, projection bếp không tiền và lifecycle hiện có. UART/TFT được mở 19/10/2026 theo file09 và STM32_HienBill/doc, kiểm chứng không ghi hosted. MQTT/dock/RF/loa vẫn hoãn. Kết quả mới phải ghi riêng, không dùng ACK thay ảnh TFT hoặc NO-SOURCE thay tests PASS.
 
 ## 7. Prompt tiếp tục UI Android theo hợp đồng thống nhất
 

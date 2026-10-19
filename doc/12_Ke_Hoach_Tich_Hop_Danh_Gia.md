@@ -25,7 +25,7 @@ Happy path hai app đã có bằng chứng người dùng, không assistant ch�
 2. Khi được thực hiện riêng, kiểm chứng packet tiến trình INSERT/UPDATE/ended, reconnect/snapshot UI, heartbeat dài hạn và Android gỡ đơn hoàn tất; happy path không thay các quan sát này.
 3. Kiểm chứng offline/mất mạng, background/rotation/process death, pending/unknown/retry trùng; không suy ra từ một chu kỳ thành công. Không gửi password/JWT hoặc tự ghi dữ liệu mới ngoài quyền được cấp.
 4. Kiểm chứng UI Java còn lại khi nghiệm thu: admin/menu/danh mục/hiện–ẩn/ảnh local, lịch sử/ngày Việt Nam/chi tiết, giữ draft khi chuyển tiến độ, pending/unknown/idempotency.
-5. Hardware chỉ sau app flow ổn định: UART/TFT → MQTT/cảm biến dock → RF một thẻ rồi 3–5 thẻ → trả/ACK RAM. Loa thử độc lập; không thêm cloud logs/database thiết bị/gate hardware vào phase hiện tại.
+5. Đã mở UART/TFT từ 19/10/2026: hoàn tất tài liệu trước, cấu hình STM32_HienBill và Java serial, build, nạp ST-Link, thử COM7 và quan sát TFT; ghi kết quả tại [nhật ký firmware](../STM32_HienBill/doc/05_Kiem_Chung.md). MQTT/cảm biến dock/RF/thẻ/loa vẫn hoãn. Không thêm cloud logs/database thiết bị/gate hardware.
 
 Năm bảng và RPC thực tế đã có, không bắt đầu lại kế hoạch “thiết kế tám bảng/chọn hosted/Auth/client”. Nguồn: [migration](../MayPos/supabase/migrations/202610150001_menu_orders_kitchen.sql).
 
@@ -49,7 +49,7 @@ Năm bảng và RPC thực tế đã có, không bắt đầu lại kế hoạch
 
 Giữ kế hoạch cảm biến rời khe xác nhận cấp, gate bếp đã nhận trước cấp, không cấp tự động lại khi kết quả chưa rõ; RF `DA_KICH_HOAT`/`DANG_RUNG` không kéo dài, `DA_DUNG`, không RF là chưa rõ; dừng lúc gọi chờ đúng thứ tự, kết quả muộn không đè lần mới. Deadline giới hạn bắt đầu, retry cùng payload trong phiên; trả cảm biến + nhân viên + lần cấp, chặn gọi/dừng cũ, dedup RAM trước so lần cấp, Java ghi nhận RAM rồi ACK; stop/hết rung/trả không tự hoàn tất.
 
-Quan sát cơ khí/cảm biến/RF riêng, không MQTT ACK thay bằng chứng vật lý. RAM mất sau restart: chặn/kiểm tra thủ công, không durable/exactly-once/`DONG_BO_DOCK` recovery engine hoặc database logs. UART/TFT và loa chưa có bằng chứng chạy; không trình bày kế hoạch như kết quả.
+Quan sát cơ khí/cảm biến/RF riêng, không MQTT ACK thay bằng chứng vật lý. RAM mất sau restart: chặn/kiểm tra thủ công, không durable/exactly-once/`DONG_BO_DOCK` recovery engine hoặc database logs. Với UART/TFT, kết quả hiện hành chỉ theo [nhật ký firmware](../STM32_HienBill/doc/05_Kiem_Chung.md); ACK không thay ảnh TFT. Loa vẫn chưa có bằng chứng chạy.
 
 ## 18.4 Đo lường khi được thực hiện
 

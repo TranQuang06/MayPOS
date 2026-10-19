@@ -1,0 +1,6 @@
+/build/
+/Debug/
+/Release/
+/tools/__pycache__/
+*.su
+*.cyclo

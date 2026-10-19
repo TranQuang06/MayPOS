@@ -23,8 +23,8 @@ Public API key đã có trong cấu hình Java/dùng chung; không cần xin l�
 |---|---|
 | MQTT dock | Version/cấu hình/bảo mật broker, heartbeat/Last Will, timeout/retry/hiệu lực; giữ bốn topic đã chọn |
 | Payload/lần cấp | Field/version/cách sinh nhận diện lần cấp và mốc gọi đầu khi phản hồi muộn; thứ tự chung gọi–dừng–gọi lại trong RAM |
-| Vi điều khiển | Model STM32/STM8/ESP32, firmware thực tế |
-| TFT/UART | Kích thước/controller/bố cục/bill dài/cuộn/baud/framing/encoding/checksum/ACK |
+| Vi điều khiển | Nhánh TFT đã chọn STM32F411CEU6; model dock/STM8/ESP32 và firmware tương ứng vẫn hoãn |
+| TFT/UART | Đã chốt hướng A và [hợp đồng v1](../STM32_HienBill/doc/02_Giao_Thuc_UART.md); còn kiểm chứng build, COM7, ST-Link, ảnh TFT và độ ổn định, không còn mở baud/framing/encoding/bố cục |
 | Dock | Cơ cấu/cảm biến/vị trí/lọc, nút trả chung/riêng/cách chọn khe |
 | RF/thẻ | Địa chỉ/kênh/tốc độ/tầm hoạt động/timeout/retry, nhịp/thời lượng rung |
 | Nguồn/âm thanh | Nguồn/sạc ngoài dock, module loa/còi |

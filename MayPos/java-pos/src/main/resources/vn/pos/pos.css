@@ -108,6 +108,7 @@
 .nav-secondary:hover { -fx-background-color: #21524B; }
 .nav-account, .live-status { -fx-text-fill: #D1E9E2; -fx-font-size: 13px; -fx-padding: 8 12; }
 .live-status { -fx-border-color: #3D6860 transparent transparent transparent; -fx-border-width: 1 0 0 0; }
+.login-form .live-status { -fx-text-fill: #566873; -fx-border-color: #D1DDE2 transparent transparent transparent; }
 
 .content-scroll, .content-scroll > .viewport,
 .text-area .scroll-pane, .text-area .scroll-pane > .viewport {

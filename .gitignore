@@ -8,6 +8,8 @@
 **/build/
 **/target/
 **/out/
+**/Debug/
+**/Release/
 **/node_modules/
 .local-db-smoke/
 *.log

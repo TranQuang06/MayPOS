@@ -9,6 +9,8 @@ Hệ thống online cho **một Java POS và một Android bếp**, Supabase là
 - [Chạy Java POS bằng IntelliJ hoặc launcher](MayPos/java-pos/README.md)
 - [Build và chạy Android bếp](MayPos/android-kitchen/README.md)
 - [Schema, Auth và triển khai Supabase](MayPos/supabase/README.md)
+- [Firmware STM32 hiển thị hóa đơn UART/TFT: cấu hình, giao thức, build/debug và nâng cấp](STM32_HienBill/doc/README.md)
+- [Tích hợp Java–UART/TFT, cấu hình COM7](MayPos/doc/09_UART_TFT.md)
 
 Người dùng đã xác nhận một chu kỳ UI bình thường từ thanh toán đến bếp làm xong và POS hoàn tất. [Bằng chứng và giới hạn](MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận); không suy thành mọi ngoại lệ/phần cứng đã nghiệm thu.
 
