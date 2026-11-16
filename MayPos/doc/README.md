@@ -1,6 +1,8 @@
 # POS Java và Android bếp — hợp đồng triển khai
 
-Bản cập nhật 19/10/2026: giữ bằng chứng một chu kỳ POS–bếp–POS đã được người dùng xác nhận; mở triển khai UART/TFT hướng A theo [file09](09_UART_TFT.md). Quyết định/kế hoạch không là kết quả chạy thật; xem [nhật ký firmware](../../STM32_HienBill/doc/05_Kiem_Chung.md).
+Cutover 10/11/2026 theo yêu cầu người dùng: **SePay User API v1 + account_number số tài khoản + UART revision 2**, Java/ESP32 nâng đồng thời, không v2 fallback. [Root doc](../../doc/README.md) giữ chuẩn; nhật ký §19 giữ kết quả mới, §16–18 là lịch sử v2/audio. Không nạp/reset khi bill đã có tiền chưa đối chiếu, không gán khoản cũ sang bill mới. Chu kỳ POS–bếp thủ công và UART/TFT vẫn là proof riêng.
+
+**USER-CONFIRMED v1:** khoản chuyển mới → loa đọc → Java tự thanh toán → bếp nhận đơn, theo [§19](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026). 22 tests Java/native core/build/nạp/API/audio có proof riêng; chưa suy mọi reconnect/restart/burst/quota đạt. Không có mã đơn/số tiền mới để tự gán từ lịch sử.
 
 ## 1. Phạm vi hiện tại
 
@@ -17,8 +19,21 @@ Bản cập nhật 19/10/2026: giữ bằng chứng một chu kỳ POS–bếp�
 - Supabase Auth email/password với vai trò kỹ thuật `pos`, `kitchen`, `admin`; quản trị menu bằng đăng nhập lại tài khoản admin, thay hoàn toàn “key quản trị” mơ hồ. Không quản lý nhân sự/phân ca.
 - REST để đọc có RLS; RPC để ghi nguyên tử. Java gửi snapshot món/tên/giá/lượng, server tính tổng, không so giá menu. `ma_xac_nhan` UUID ổn định chống thanh toán trùng.
 - Android đọc projection không tiền, nhận đơn sau khi sẵn sàng hiển thị và làm xong do nhân viên bấm. Postgres Changes chỉ `tien_trinh_bep`; subscribe rồi snapshot khi mở/kết nối lại.
-- **UART/TFT được mở riêng từ 19/10/2026**, Java gửi dữ liệu có cấu trúc, STM32 vẽ tiếng Việt. MQTT/dock, RF/thẻ và loa tiếp tục hoãn. Thanh toán vẫn `p_ma_the = null`, không giữ/cấp/trả thẻ, không chờ COM/TFT ACK để bán hoặc hoàn tất.
-- Không bán offline, DB nghiệp vụ thứ hai, ghi kép, dashboard doanh thu, tự xác nhận ngân hàng, sửa/hủy đơn đã thanh toán hoặc recovery phân tán.
+- **UART/TFT hiện hành:** F103C8 v3/ST7789 240×320 theo project người dùng chỉ định, wire binary1; Java tự nhận nonce/type/UID cùng lúc loa JSON-LF2 trên COM bất kỳ. Không chọn COM7/tắt TFT/chọn nhầm cổng; một handle một owner. Dock/RF/thẻ hoãn; thanh toán thẻ NULL, không chờ ACK TFT để bán/hoàn tất. Người dùng chọn thử/nạp board sau; [file09](09_UART_TFT.md)/[root07 §12.6](../../doc/07_Giao_Tiep_He_Thong.md#126-tự-nhận-dạng-và-phân-cổng-uart--11112026) giữ hợp đồng mới.
+- Không bán offline, DB nghiệp vụ thứ hai, ghi kép, dashboard doanh thu, sửa/hủy đơn đã thanh toán hoặc recovery phân tán. Tự thanh toán chuyển khoản đã có source Java/ESP32; không mở tự xác định người gửi/hoàn tiền.
+
+### Thiết kế thanh toán 04/11 — đã hiện thực trong source
+
+| Phương thức | Xác nhận và gửi đơn |
+|---|---|
+| Tiền mặt | Thu ngân xác nhận đã nhận tiền, Java gọi RPC thanh toán hiện có |
+| Chuyển khoản | Một giao dịch tiền vào mới đúng tài khoản/phiên có số tiền >= tổng bill; Java tự RPC từ sự kiện ESP32 qua UART, không nút xác nhận tiền |
+
+Chỉ một bill chờ, khóa snapshot/tổng/`ma_xac_nhan`, không cộng dồn/dùng tiền dư cho bill sau/tự hoàn. Không yêu cầu mã bill khách nhập; transaction ID chống dùng lại, session ID chỉ nội bộ. **Người dùng chấp nhận rủi ro khoản tiền của người khác đủ lớn bị ghép nhầm**. Baseline SePay và mốc mở tin cậy phải có trước báo sẵn sàng. Dành riêng transaction trước RPC; pending/unknown giữ cùng UUID/snapshot/transaction để đối chiếu/retry, không tạo bill mới hoặc đổi tiền mặt/hủy.
+
+ESP32 + USB–UART riêng + MAX98357A/I2S/loa; không TFT/QR của khối loa, không bỏ màn STM32/TFT. Java cấu hình Wi-Fi và SePay qua UART, ESP32 lưu NVS; Auth Java/Android vẫn chỉ RAM. Lỗi audio không chặn sự kiện. Mất Wi-Fi/UART giữ bill/đọc bù đúng phiên; restart mất phiên chặn auto. Chỉ hủy/đổi phương thức trước nhận tiền và sau đóng phiên rõ; đã nhận kể cả chưa đủ thì không hủy/đổi. Tiếng loa hoặc ACK UART không phải bằng chứng lưu bill: bếp chỉ nhận sau RPC thành công.
+
+Nguồn: [root08 — User API v1](../../doc/08_Loa_Chuyen_Khoan.md), [root07 — wire UART revision 2](../../doc/07_Giao_Tiep_He_Thong.md#125-javaesp32-loa-hợp-đồng-uart-v2-cho-sepay-v1), [file03 — UI/state](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md), [file04 — dữ liệu](04_Du_Lieu_Va_Giao_Tiep.md). Không đổi schema/RPC năm bảng hoặc thêm cột phương thức/SePay ID; kế hoạch không thay bằng chứng thực.
 
 ## 2. Thứ tự đọc
 
@@ -26,21 +41,21 @@ Bản cập nhật 19/10/2026: giữ bằng chứng một chu kỳ POS–bếp�
 |---|---|
 | [01 — Nguồn và quyết định](01_Huong_Dan_Nguon_Va_Quyet_Dinh.md) | Quyền chọn kỹ thuật, thứ tự nguồn, quyết định bị thay thế |
 | [02 — Kiến trúc và phạm vi](02_Tong_Quan_Kien_Truc_Va_Pham_Vi.md) | Kiến trúc Java/Android hiện tại và khối vật lý tương lai |
-| [03 — Nghiệp vụ/UI/trạng thái](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md) | §1–7 nghiệp vụ/lifecycle; §8 token chung và Java fullscreen; §9 Kitchen modules/state/grid/accessibility, nguồn KDS và tiêu chí chấp nhận |
+| [03 — Nghiệp vụ/UI/trạng thái](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md) | §1–7 nghiệp vụ/lifecycle; §8 token chung và Java maximized/resizable; §9 Kitchen modules/state/grid/accessibility, nguồn KDS và tiêu chí chấp nhận |
 | [04 — Dữ liệu/API](04_Du_Lieu_Va_Giao_Tiep.md) | Schema, chữ ký RPC thật, JSON, quyền, thời gian |
 | [Context ứng dụng Java/Android](POS_Java_App_Context.md) | SDK pin, source map §4 cho KitchenApp/KitchenTheme/KitchenScreen(state + callbacks), trách nhiệm client/Auth/HTTP/Realtime |
 | [05 — Triển khai và kiểm chứng](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md) | Bằng chứng backend/Java/Android, phạm vi đã cho phép và checklist nghiệm thu mobile còn lại |
 | [06 — Báo cáo và prompt](06_Huong_Dan_Viet_Bao_Cao_Va_Prompt.md) | Cách ghi bằng chứng, handoff UI §3.1 và prompt tiếp tục Kitchen §7, không mở lại lựa chọn/API |
 | [07 — Hợp đồng Supabase](07_Dinh_Huong_Supabase_ServerPos.md) | Cutover, bảo mật và ranh giới trách nhiệm |
 | [08 — GitHub và bàn giao](08_GitHub_Va_Ban_Giao_Ung_Dung.md) | Quy trình Git dùng chung, checklist source/config/build/DB cho hai app |
-| [09 — UART/TFT](09_UART_TFT.md) | Tích hợp Java, COM7 cấu hình được, vòng đời bill/trạng thái và giới hạn kiểm chứng |
+| [09 — UART/TFT](09_UART_TFT.md) | TFT F103 v3, discovery nonce/type/UID, kết nối đồng thời loa/TFT không chọn COM, wire1 và giới hạn proof |
 | [Hướng dẫn database](../supabase/README.md) | Migration SQL, tạo hosted project, Auth UUID/gán role, triển khai và kiểm chứng DB |
 | [Chạy Java POS](../java-pos/README.md) | Launcher Windows, cấu hình công khai, thao tác bán hàng/menu, phạm vi và ngoại lệ |
 | [Chạy Android bếp](../android-kitchen/README.md) | Android Studio, SDK35, Gradle JDK17/21, đăng nhập kitchen riêng tư và trách nhiệm source |
 
 ## 3. Nguồn và trạng thái bằng chứng
 
-Quyết định người dùng mới nhất và migration/API thực tế là nguồn ưu tiên. Bộ này và [root doc](../../doc/README.md) / [context hệ thống](../../doc/POS_FB_System_Context.md) được cập nhật đồng bộ cho hợp đồng hiện tại; hạn chế cũ “không sửa root doc” đã hết hiệu lực. Root còn giữ bối cảnh học thuật/phần cứng tương lai. Thiết kế tám bảng, DB thiết bị, key admin cũ hoặc bắt buộc dock không còn điều khiển triển khai.
+Root08/root07 giữ chuẩn v1 và wire revision 2, bộ Java mô tả client/bằng chứng. §15 docs-only là lịch sử, §16–18 triển khai cũ/v2, §19 ghi cutover mới. Không đổi SQL/Android hoặc mở tám bảng/database thiết bị/key admin riêng.
 
 Repository chung là [TranQuang06/MayPOS](https://github.com/TranQuang06/MayPOS), gốc chứa cả hai bộ tài liệu và module ứng dụng. Tuân thủ [quy trình GitHub chung](../../doc/13_Quy_Trinh_GitHub_Va_Phien_Ban.md) và [checklist bàn giao ứng dụng](08_GitHub_Va_Ban_Giao_Ung_Dung.md); không tạo Git riêng trong module, không coi push là deploy Supabase.
 
@@ -49,7 +64,7 @@ Phải tách ba loại: **quyết định kỹ thuật đã chọn**, **artifact
 Đường đọc cho thiết kế/triển khai UI:
 
 1. **Hợp đồng:** [file03 §8.2](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#82-hệ-thị-giác-thống-nhất-pos-và-kitchen)
-   là bảng token MayPos light-jade duy nhất; §8.3 giữ Java fullscreen riêng và
+   là bảng token MayPos light-jade duy nhất; §8.3 giữ Java maximized/resizable riêng và
    Android adaptive/rotation/insets, không tạo hai theme xung đột.
 2. **Nghiên cứu và spec Kitchen:** [file03 §9](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#9-thiết-kế-android-kitchen-tiếp-nối-pos)
    liên kết nguồn/ảnh Toast, Square, Lightspeed; phân biệt điều học và không áp.
@@ -70,7 +85,7 @@ nguồn thay đổi RPC/state machine hoặc thêm phạm vi kinh doanh.
 
 ## 4. Phần vật lý tương lai
 
-Mục tiêu đề tài vẫn gồm loa độc lập, TFT, dock và dự kiến 3–5 thẻ. Giai đoạn tương lai giữ Java–dock trực tiếp MQTT và trạng thái phiên RAM; không có bảng/lệnh/ACK thiết bị trong Supabase. `ma_the` chỉ là nhãn lịch sử, không bằng chứng vật lý. Khi thật sự tích hợp mới áp dụng chọn/giữ/cấp/gọi/dừng/trả và đối chiếu sau restart; **không thêm mock dock, cờ “đã trả” giả hoặc gating phần cứng vào giai đoạn này**.
+Mục tiêu gồm loa tích hợp, TFT, dock và 3–5 thẻ tương lai. Loa đang cutover User API v1/account_number/wire revision 2; bằng chứng cutover theo nhật ký §19, không suy bản thử/audio/API-ready là auto RPC tới bếp. TFT có proof riêng file09; dock/RF/thẻ tiếp tục tương lai, trạng thái RAM/no cloud logs/no mock gating vật lý. NVS loa không thay RAM của dock/Auth.
 
 ## 5. Tiếp tục với mobile đã có
 

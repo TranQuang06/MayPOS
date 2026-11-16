@@ -1,4 +1,6 @@
-param([ValidateSet('run', 'build', 'check')][string]$Action = 'run')
+param(
+    [ValidateSet('run', 'build', 'check')][string]$Action = 'run'
+)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -39,4 +41,6 @@ try {
         'run' { & $maven '--batch-mode' 'compile' 'javafx:run' }
     }
     if ($LASTEXITCODE -ne 0) { throw "Maven exited with code $LASTEXITCODE" }
-} finally { Pop-Location }
+} finally {
+    Pop-Location
+}

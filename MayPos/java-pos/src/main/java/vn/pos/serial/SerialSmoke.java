@@ -15,10 +15,12 @@ public final class SerialSmoke {
         int holdSeconds = args.length == 0 ? 2 : Integer.parseInt(args[0]);
         if (holdSeconds < 0 || holdSeconds > 60) throw new IllegalArgumentException("Hold seconds: 0..60");
         LinkedBlockingQueue<SerialDisplay.Status> events = new LinkedBlockingQueue<>(64);
-        SerialDisplay display = new SerialDisplay(status -> {
+        UartDiscovery discovery = new UartDiscovery(status -> System.out.println(status.text()));
+        SerialDisplay display = new SerialDisplay(discovery, status -> {
             System.out.println(status.text() + (status.screen() == null ? "" : " · trang " + status.screen().page()));
             if (!events.offer(status)) { events.poll(); events.offer(status); }
         });
+        discovery.start();
         try {
             show(display, events, BillProjection.waiting(), 1, holdSeconds);
             Cart cart = new Cart();
@@ -40,8 +42,10 @@ public final class SerialSmoke {
             show(display, events, BillProjection.from(cart), 1, holdSeconds);
             System.out.println("PASS: actual matching UART ACK for waiting/draft pages/pending/unknown/paid/new order. Not a visual TFT PASS.");
         } finally {
+            discovery.close();
             display.close();
             if (!display.awaitClosed(3000)) throw new IllegalStateException("Serial worker did not release port");
+            if (!discovery.awaitClosed(3000)) throw new IllegalStateException("Discovery worker did not release port");
         }
     }
 

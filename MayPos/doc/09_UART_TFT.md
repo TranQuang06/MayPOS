@@ -1,37 +1,51 @@
-# Java POS → UART → TFT
+# Java POS → UART → TFT F103 v3
 
-Ngày quyết định/triển khai: 19/10/2026. Phạm vi chỉ hiển thị hóa đơn trên STM32/ST7789; không thay Supabase, thanh toán hoặc tiến trình bếp. Đã build và chạy UART/UI thật; kết quả và giới hạn tại [nhật ký](../../STM32_HienBill/doc/05_Kiem_Chung.md), không suy ACK thành ngoại quan TFT PASS.
+Cập nhật11/11/2026: firmware được người dùng chỉ định là [STM32F103_HienBill_v3](../../STM32_HienBill/STM32F103_HienBill_v3/README.md), **STM32F103C8/ST7789 240×320**. Không dùng mô tả F411/172×320 hoặc đường dẫn `STM32_HienBill/doc/` cũ làm nguồn nạp. Khối chỉ hiển thị snapshot bill, không quyết định thanh toán/Supabase/tiến trình bếp.
 
-## Hợp đồng và cấu hình
+## Kết nối tự động, không chọn COM
 
-Hợp đồng chuẩn: [02_Giao_Thuc_UART.md](../../STM32_HienBill/doc/02_Giao_Thuc_UART.md). Java dùng jSerialComm **2.11.2** pin trong Maven; cổng mặc định `COM7`, đổi bằng VM option `-Dpos.serial.port=COM7` (IntelliJ: Run Configuration → VM options). UART 115200, 8N1, không flow control. Không mở cổng từ Supabase hoặc cần tài khoản để kiểm tra UART độc lập.
+Java luôn bật cả TFT và loa. Cắm mỗi board qua một USB–UART, chạy `run-pos.ps1`/`run-pos.cmd` bình thường; không chọn COM7, không cấu hình `pos.serial.port`, không dùng `pos.serial.enabled=false` hoặc `-SpeakerOnly` để nhường cổng. Hợp đồng nhận dạng chung tại [root07 §12.6](../../doc/07_Giao_Tiep_He_Thong.md#126-tự-nhận-dạng-và-phân-cổng-uart--11112026).
 
-Frame nhị phân có sync A5 5A, version 1, type, sequence u32 little-endian, length u16, JSON UTF-8 và CRC-16/CCITT-FALSE. Payload tối đa 4096 byte. Bộ giải mã nhận phân mảnh/ghép frame, tìm lại sync sau CRC sai và bỏ frame dở khi không có byte mới quá 500 ms. SCREEN chờ ACK cùng sequence (hoặc NACK); timeout 1500 ms. ACK chỉ chứng minh firmware hoàn tất ghi SPI, không chứng minh hình ảnh panel và tuyệt đối không xác nhận thanh toán.
+```text
+POS_IDENTIFY <32 hex thường>\n
+POS_DEVICE 1 <cùng nonce> STM32_TFT <UID96 24 hex hoa> 1\n
+```
 
-## Luồng dữ liệu và giao diện
+`\n` là byte LF; đúng một dấu cách mỗi trường, không CR/trường dư. UID là word0→word1→word2, mỗi word8hex từ HAL_GetUIDw0/1/2, giữ số0 đầu. Java đối chiếu nonce/type/UID/wire rồi trao **cùng handle đang mở** cho TFT; không nhận dạng theo tên adapter/COM hoặc gửi SCREEN tới cổng lạ. Loa trả type `ESP32_SPEAKER`, EFuse ID12hex và wire2, không dùng decoder nhị phân TFT.
 
-- Snapshot chỉ xuất phát từ giỏ hiện tại. DRAFT → `Đang chọn món`; PENDING → `Đang xác nhận`; UNKNOWN → `Chưa rõ thanh toán`; PAID → mã đơn và tổng từ kết quả server, `Đã thanh toán`.
-- Hóa đơn PAID giữ đến **Đơn mới**. Giỏ rỗng, bỏ nháp, Đơn mới, màn đăng nhập/đăng xuất đưa TFT về chờ. Đăng nhập lại xuất snapshot giỏ đang được giữ; không đổi UUID hay trạng thái thanh toán.
-- Module quản trị/lịch sử và event bếp không được xuất đơn đang xem lên TFT. UART lỗi không khóa nút bán hàng/thanh toán và không sửa trạng thái nghiệp vụ.
-- Nhãn UART riêng hiển thị cổng, đang kết nối/chờ ACK/đã ACK/mất kết nối/NACK/timeout. Chỉ mở COM thành công không được ghi là đã ACK. Nhãn xuất hiện cả ở màn đăng nhập và shell POS.
-- Một worker nền sở hữu cổng và protocol; JavaFX chỉ gửi snapshot bất biến và nhận cập nhật nhãn qua FX dispatcher. Chỉ một frame chờ ACK, gộp thay đổi nhanh thành snapshot mới nhất, không có hàng đợi nghiệp vụ. Reconnect gửi snapshot mới nhất, không replay lịch sử chỉnh món. Đóng ứng dụng dispose worker/cổng.
-- NFC trước khi chia mỗi dòng tối đa20 code point, mỗi trang10 dòng. Theo yêu cầu tối ưu UI, chỉ gửi số lượng/tên món và toàn bộ ghi chú; bỏ dòng đơn giá và thành tiền từng món. Giữ đủ200 món/ghi chú2000 ký tự, không cắt bill. Title/status/total tối đa40 code point. Ký tự điều khiển chuyển thành khoảng trắng, ký tự ngoài font thành `?` trên firmware.
-- Tiền chỉ gửi trong `total`, định dạng VND nguyên đồng bằng BigDecimal; không float, không đổi snapshot/giá thanh toán. UI TFT nền sáng theo [thiết kế](../../STM32_HienBill/doc/06_Thiet_Ke_UI.md), giữ tổng cố định phía dưới.
-- Đổi snapshot quay về trang đầu; tự đổi trang sau 4 giây; gửi heartbeat SCREEN mỗi 2 giây. Trạng thái cập nhật nhanh vẫn chỉ có một frame đang chờ, hết timeout gửi trạng thái mới nhất.
+Một bộ discovery enumerate/probe chung, mỗi cổng một owner; cổng đang nối không bị mở/probe lại bởi nút **Tìm lại thiết bị tự động**. Cổng lạ/bận được bỏ qua/nhả; nhiều thiết bị cùng role thì báo mơ hồ, không tự chọn theo số COM. Rút/cắm lại được tìm trên COM mới; riêng phiên tiền của loa còn pin UID và kiểm boot/session/SYNC, không được gửi lệnh/secret sang ESP khác. Nonce/UID chỉ định tuyến trên dây tin cậy, không phải xác thực mật mã hoặc receipt.
 
-## Kiểm chứng đã chạy và giới hạn
+## Dây nối và nạp đúng target
 
-`mvn verify`: 21 tests PASS, gồm protocol6/projection4 và 11 tests nghiệp vụ/Realtime sẵn có. Kiểm tra Unicode theo nội dung JSON giải mã, không pin literal/escape của serializer. Projection giữ đủ 200 món/ghi chú2000 ký tự trong test biên.
+| Kênh | Nối vào F103C8 |
+|---|---|
+| USB–UART TX logic3,3 V | PA3/USART2_RX |
+| USB–UART RX | PA2/USART2_TX |
+| USB–UART GND | GND chung |
+| ST-Link SWDIO/SWCLK/GND/VTref | PA13/PA14/GND/3,3 V tham chiếu target |
 
-SerialSmoke production transport trên COM7 đã nhận ACK đúng SCREEN cho waiting/draft nhiều trang/pending/unknown/paid/new order, gồm sau flash cuối. Cổng bận rồi giải phóng cũng phục hồi và hoàn tất smoke. JavaFX thật với RAM fixture/loopback đạt19 kiểm tra và đã xem ảnh; không đăng nhập/ghi hosted. Nhãn UART login được sửa tương phản sau quan sát. [Lệnh sử dụng](../java-pos/README.md#màn-hình-hóa-đơn-uart--tft).
+USART2 dùng115200/8N1, không flow control. ST-Link nạp/debug, **không thay USB–UART**. Giữ nguyên SPI/pin/rotation/geometry của v3; chi tiết nguồn/panel tại README firmware. Không dùng UART5 V/RS-232, không nối hai nguồn cấp vào nhau. Đóng app/monitor và đối soát mọi khoản tiền trước nạp/reset. DTR/RTS được Java hạ trước mở nhưng driver/adapter vẫn có thể reset; không hứa tuyệt đối không reset.
 
-Chi tiết parser phần cứng, timeout đọc qua ST-Link, tải100 cập nhật và hình UI nằm ở [05_Kiem_Chung.md](../../STM32_HienBill/doc/05_Kiem_Chung.md). Chưa có ảnh TFT vật lý, chưa rút USB/mất nguồn thật hoặc thử nhiều giờ. Không coi ACK là bằng chứng ngoại quan hoặc tiền đã nhận.
+Firmware cũ không có identity sẽ không được auto-bind; cần nạp cả TFT và ESP mới trước dùng Java mới. Người dùng chọn thử/nạp board sau trong lượt này, không báo đã nạp hoặc cắm-rút PASS.
 
-Đợt tối ưu UI sáng: Java bỏ Giá/Tiền từng món, giữ total; build21 tests PASS. Renderer C đã quan sát7 trạng thái/biên trên host, firmware mới đã nạp/verify ST-Link. Sau người dùng đóng POS giải phóng COM7, SerialSmoke với Java mới nhận đủ ACK các trạng thái. Xem mục cuối nhật ký firmware và [thiết kế UI172×320](../../STM32_HienBill/doc/06_Thiet_Ke_UI.md); ảnh host không thay ảnh TFT vật lý.
+## Giao thức hiển thị vẫn binary v1
 
-## Cấu trúc source và API kiểm chứng
+jSerialComm2.11.2; frame syncA5 5A, version1/type/sequenceu32 little-endian/lengthu16/JSON UTF-8/CRC-16-CCITT-FALSE, payload tối đa4096 byte. Decoder nhận phân mảnh/ghép, resync sau lỗi, timeout giữa byte500 ms. SCREEN chờ ACK cùng sequence/NACK, timeout1500 ms. ACK chỉ chứng minh hoàn tất ghi SPI ở firmware, **không chứng minh ảnh panel hoặc tiền đã nhận**.
 
-- `vn.pos.serial.UartProtocol`: encoder, CRC và decoder streaming giới hạn bộ đệm.
-- `BillProjection.from(Cart)` chụp trạng thái trên owner thread, trả `Snapshot` bất biến; `pages()` và `screen(index)` cho phép kiểm tra toàn bộ nội dung mà không cần UART/cloud.
-- `SerialDisplay(Consumer<Status>)` hoặc `(String port, Consumer<Status>)` chạy transport thật. `submit(snapshot)` chỉ thay latest; callback chạy worker nền, UI phải dispatch FX. `Status.screen()` liên kết SCREEN thực với sequence và ACK/NACK, không dùng để xác nhận nghiệp vụ.
-- `SerialDisplay.close()` không chặn FX; `awaitClosed(ms)` là barrier CLI/harness, không gọi trên FX. `PosWindow` sở hữu transport, chỉ renderCart/note/login/logout cập nhật projection; không subscribe bếp/history/admin để thay nội dung TFT.
+Parser F103 chỉ nhận ASCII discovery ngoài frame nhị phân. Query-looking bytes trong payload/CRC/frame chưa hoàn tất không được xử lý thành nhận dạng; query không render hoặc thay mốc stale của SCREEN. Reply nhận dạng83 byte, nonce buffer32 byte/trạng thái nhỏ, không heap; IRQ chỉ nhận byte, main loop xử lý/transmit. CRC/NACK/render-before-ACK giữ nguyên.
+
+## Snapshot và vòng đời UI
+
+- Snapshot chỉ từ giỏ hiện tại: DRAFT→Đang chọn món, PENDING→Đang xác nhận, UNKNOWN→Chưa rõ thanh toán, PAID→mã đơn/tổng từ server/Đã thanh toán. Không biến chờ SePay hoặc tiếng loa thành PAID.
+- PAID giữ tới **Đơn mới**; giỏ rỗng/bỏ nháp/Đơn mới/login/logout về chờ. Đăng nhập lại xuất snapshot nháp còn giữ, không đổi UUID thanh toán. History/admin/event bếp không thay TFT bằng đơn đang xem.
+- Lỗi TFT không khóa bán hàng hay thay trạng thái nghiệp vụ. UART loa khác: tự thanh toán chuyển khoản cần dữ liệu loa/phiên hợp lệ, tiền mặt không phụ thuộc loa.
+- UI hiển thị role/UID/COM thật và trạng thái nhận dạng/ACK/NACK/timeout; mở COM hoặc nhận UID chưa phải ACK. I/O/discovery chạy nền; UI chỉ nhận snapshot trạng thái, không chờ quét cổng.
+- Một SCREEN in-flight, gộp về snapshot mới nhất, heartbeat2 giây/đổi trang4 giây; thay snapshot về trang đầu. Reconnect gửi latest, không replay lịch sử chỉnh món. Thoát app nhả các owner/handle.
+- NFC trước chia dòng: **28 code point/dòng**,10 dòng/trang, title/status/total40. Dọc cao320/rộng240: lề8 px mỗi bên và font8×16 cho224 px/28 ô. Java và parser TFT đã đồng bộ28, renderer có compile-time guard, không đổi geometry/font/rotation/stripe. Giữ đủ200 món/ghi chú2000 ký tự, không cắt bill; total VND nguyên/BigDecimal. Phải nạp TFT + khởi chạy Java mới, không nạp ESP; proof render2 trang và biên10×28 tại [§22](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#22-sửa-ngắt-dòng-bill-tft-dọc-ngày-11112026), không physicalPASS.
+
+## Nguồn và kiểm chứng
+
+- Java: [UartDiscovery](../java-pos/src/main/java/vn/pos/serial/UartDiscovery.java) phân handle; [SerialDisplay](../java-pos/src/main/java/vn/pos/serial/SerialDisplay.java) SCREEN/ACK; [UartProtocol](../java-pos/src/main/java/vn/pos/serial/UartProtocol.java) framing; BillProjection chụp giỏ bất biến; PosWindow sở hữu lifecycle cả hai role.
+- Firmware: [bill_app.c](../../STM32_HienBill/STM32F103_HienBill_v3/Core/Src/bill_app.c) USART2/ring/main-loop/UID; [bill_protocol.c](../../STM32_HienBill/STM32F103_HienBill_v3/Core/Src/bill_protocol.c) binary/discovery; [test parser thật](../../STM32_HienBill/STM32F103_HienBill_v3/tests/test_bill_protocol.c).
+- Proof mới ngày11/11 tại [nhật ký §20](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#20-tự-nhận-dạng-uart-java-esp32-và-tft-f103-ngày-11112026): tách build/regression/UI mô phỏng với phần cứng thật chưa thử/nạp. Không lấy21 tests/SerialSmoke COM7/ảnh host172×320 lịch sử gán thành proof firmware F103/discovery hiện hành.
+- [§19](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026) là happy path tiền thật v1 trước discovery: loa→Java auto→bếp nhận, không proof cắm/rút mới. Loa không có TFT/QR nhưng không loại màn F103.

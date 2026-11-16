@@ -28,6 +28,9 @@ import vn.pos.core.Domain.OrderLine;
 import vn.pos.core.Domain.Progress;
 import vn.pos.serial.BillProjection;
 import vn.pos.serial.SerialDisplay;
+import vn.pos.serial.SpeakerProtocol;
+import vn.pos.serial.SpeakerService;
+import vn.pos.serial.UartDiscovery;
 
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -42,6 +45,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Desktop POS: draft state is independent of menu, live orders and the isolated admin session. */
 public final class PosWindow implements AutoCloseable {
@@ -53,7 +58,23 @@ public final class PosWindow implements AutoCloseable {
     private final SupabaseClient client;
     private final Cart cart = new Cart();
     private final SerialDisplay serial;
+    private final UartDiscovery discovery;
     private Label serialStatus;
+    private final SpeakerService speaker;
+    private final PaymentCoordinator payments;
+    private Label speakerStatus;
+    private Label speakerConfigStatus;
+    private Dialog<Void> speakerDialog;
+    private Label speakerConfigResult;
+    private final Map<String, String> provisioning = new HashMap<>();
+    private final ArrayBlockingQueue<SpeakerService.Event> speakerEvents = new ArrayBlockingQueue<>(256);
+    private final AtomicBoolean speakerDrainScheduled = new AtomicBoolean();
+    private final AtomicBoolean speakerOverflow = new AtomicBoolean();
+    private ComboBox<PaymentCoordinator.Method> paymentMethod;
+    private Button closeBankWait;
+    private Button changeToCash;
+    private Button reconcileBank;
+    private UUID refreshedReceipt;
     private final Map<String, Image> images = new HashMap<>();
     private final Set<String> completing = new HashSet<>();
     private final PauseTransition liveDebounce = new PauseTransition(Duration.millis(250));
@@ -107,24 +128,38 @@ public final class PosWindow implements AutoCloseable {
     private List<MenuItem> adminMenu = List.of();
     private List<Category> adminCategories = List.of();
 
-    public PosWindow(Stage stage, Config config) {
+    public PosWindow(Stage stage, Config config) { this(stage, config, null); }
+
+    /** Injects simulated physical ports into the same discovery and both production protocol consumers. */
+    public PosWindow(Stage stage, Config config, UartDiscovery.Backend backend) {
         this.stage = Objects.requireNonNull(stage);
         this.config = Objects.requireNonNull(config);
         client = new SupabaseClient(config);
-        serial = new SerialDisplay(update -> fx(() -> {
-            if (!closed && serialStatus != null) serialStatus.setText(update.text());
-        }));
+        discovery = backend == null ? new UartDiscovery(update -> Platform.runLater(this::devicesChanged))
+                : new UartDiscovery(backend, update -> Platform.runLater(this::devicesChanged));
+        serial = new SerialDisplay(discovery, update -> Platform.runLater(this::devicesChanged));
+        speaker = new SpeakerService(discovery, this::queueSpeaker);
+        payments = new PaymentCoordinator(cart, new PaymentCoordinator.Speaker() {
+            @Override public String command(String type, com.fasterxml.jackson.databind.node.ObjectNode fields) { return speaker.command(type, fields); }
+            @Override public void acknowledge(com.fasterxml.jackson.databind.node.ObjectNode fields) { speaker.acknowledge(fields); }
+            @Override public void retry(String id) { speaker.retry(id); }
+            @Override public void forget(String id) { speaker.forget(id); }
+            @Override public void setSessionActive(boolean active) { speaker.setSessionActive(active); }
+        }, payment -> client.pay(payment.confirmation(), payment.lines(), payment.note()),
+                client::isLoggedIn, PosWindow::fx, this::paymentChanged);
         stage.setTitle("MayPos — Thu ngân");
         stage.setResizable(true);
         stage.setOnCloseRequest(event -> {
-            if (cart.state() == Cart.State.PENDING || cart.state() == Cart.State.UNKNOWN) {
+            if (payments.blocksLeaving() || cart.state() == Cart.State.PENDING || cart.state() == Cart.State.UNKNOWN) {
                 event.consume();
-                alert(stage, "Chưa xác định thanh toán", "Giữ ứng dụng mở và thử lại cùng lần thanh toán để tránh tạo đơn trùng.");
+                alert(stage, "Phiên thanh toán đang khóa", "Không thoát làm mất phiên. Trước nhận tiền, dùng Đóng phiên rõ; sau nhận tiền giữ nguyên bill và đối chiếu/thử lại cùng giao dịch.");
             } else if (cart.isEditable() && (!cart.isEmpty() || !cart.note().isEmpty()) && !confirm(stage, "Thoát MayPos?", "Đơn nháp chỉ nằm trong bộ nhớ và sẽ bị bỏ.")) {
                 event.consume();
             } else close();
         });
         liveDebounce.setOnFinished(event -> { if (!closed && client.isLoggedIn() && shell != null) refreshOrders(); });
+        // No discovery/scene callbacks can reach an uninitialized coordinator.
+        discovery.start();
     }
 
     public void show() {
@@ -172,7 +207,8 @@ public final class PosWindow implements AutoCloseable {
         login.setId("login-button");
         login.setMaxWidth(Double.MAX_VALUE);
         VBox form = new VBox(12, label("Bắt đầu bán hàng", "page-title"), field("Email", email), field("Mật khẩu", password), login, error,
-                serialStatusLabel(), button("Thoát ứng dụng", "secondary", this::requestExit));
+                serialStatusLabel(), speakerStatusLabel(), button("Cấu hình loa chuyển khoản", "secondary", this::configureSpeaker),
+                button("Thoát ứng dụng", "secondary", this::requestExit));
         form.getStyleClass().add("login-form");
         form.setMaxWidth(430);
         form.setMaxHeight(Region.USE_PREF_SIZE);
@@ -221,11 +257,14 @@ public final class PosWindow implements AutoCloseable {
         liveStatus = label("Trực tiếp: đang kết nối…", "live-status");
         liveStatus.setWrapText(true);
         Label account = label(client.currentEmail(), "nav-account"); account.setWrapText(true);
-        VBox navigation = new VBox(8, brand, label("Quầy thu ngân", "nav-caption"), sales, ordersNavigation, history, managementNavigation, gap, liveStatus, serialStatusLabel(), account, reauth, logout, exit);
+        VBox navigation = new VBox(8, brand, label("Quầy thu ngân", "nav-caption"), sales, ordersNavigation, history, managementNavigation, gap,
+                liveStatus, serialStatusLabel(), speakerStatusLabel(), button("Cấu hình loa", "nav-secondary", this::configureSpeaker), account, reauth, logout, exit);
         navigation.getStyleClass().add("navigation");
         navigation.setPrefWidth(192); navigation.setMinWidth(192); navigation.setMaxWidth(192);
         for (Node node : navigation.getChildren()) if (node instanceof Button b) b.setMaxWidth(Double.MAX_VALUE);
-        shell.setLeft(navigation);
+        ScrollPane navigationScroll = scroll(navigation); navigationScroll.setFitToHeight(true);
+        navigationScroll.setMinWidth(210); navigationScroll.setPrefWidth(210); navigationScroll.setMaxWidth(210);
+        shell.setLeft(navigationScroll);
         status = label("", "status-message"); status.setId("status-message"); status.setWrapText(true);
         BorderPane.setMargin(status, new Insets(0, 20, 12, 20));
         showNode(status, false);
@@ -249,6 +288,9 @@ public final class PosWindow implements AutoCloseable {
     }
 
     private void navigate(Node view) {
+        if (payments.blocksLeaving() && view != salesView) {
+            status.setText("Giữ màn hình bill đang khóa. Đóng phiên rõ trước nhận tiền hoặc xử lý cùng giao dịch sau nhận tiền."); return;
+        }
         if (admin != null && view != adminContent) closeAdmin();
         workspace.getChildren().setAll(view);
         navigationButtons.forEach((page, button) -> {
@@ -305,20 +347,43 @@ public final class PosWindow implements AutoCloseable {
         billState = label("Đơn nháp", "bill-state"); billState.setWrapText(true);
         billState.setMinHeight(Region.USE_PREF_SIZE);
         pay = button("Xác nhận đã nhận tiền", "primary pay-button", this::submitPayment); pay.setId("pay-button");
-        newOrder = button("Đơn mới", "primary", () -> { cart.newOrder(); renderCart(); status.setText("Đã mở đơn nháp mới."); });
+        newOrder = button("Đơn mới", "primary", () -> attempt(payments::newOrder));
+        newOrder.setId("new-order-button");
         cancelDraft = button("Bỏ đơn nháp", "danger-link", () -> {
             if (confirm(stage, "Bỏ đơn nháp?", "Các món và ghi chú chưa thanh toán sẽ bị bỏ.")) { cart.clearDraft(); renderCart(); }
         });
+        paymentMethod = new ComboBox<>();
+        paymentMethod.setId("payment-method");
+        paymentMethod.getItems().setAll(PaymentCoordinator.Method.values());
+        paymentMethod.setConverter(new StringConverter<>() {
+            @Override public String toString(PaymentCoordinator.Method value) { return value == PaymentCoordinator.Method.CHUYEN_KHOAN ? "Chuyển khoản tự động" : "Tiền mặt"; }
+            @Override public PaymentCoordinator.Method fromString(String value) { return null; }
+        });
+        paymentMethod.setValue(payments.method()); paymentMethod.setMaxWidth(Double.MAX_VALUE);
+        paymentMethod.setOnAction(event -> {
+            if (paymentMethod.getValue() == payments.method()) return;
+            attempt(() -> payments.selectMethod(paymentMethod.getValue()));
+            paymentMethod.setValue(payments.method());
+        });
+        closeBankWait = button("Đóng phiên và bỏ nháp", "danger-link", () -> attempt(() -> payments.closeWait("CANCEL")));
+        closeBankWait.setId("bank-cancel");
+        changeToCash = button("Đóng phiên để đổi tiền mặt", "secondary", () -> attempt(() -> payments.closeWait("CHANGE_METHOD")));
+        changeToCash.setId("bank-change-cash");
+        reconcileBank = button("Đối chiếu cùng phiên", "secondary", () -> attempt(payments::reconcile));
+        reconcileBank.setId("bank-reconcile");
         pay.setMaxWidth(Double.MAX_VALUE); newOrder.setMaxWidth(Double.MAX_VALUE);
         billCount = label("0 món", "bill-count");
         HBox billHeading = new HBox(8, label("Đơn hiện tại", "section-title"), billCount);
         billHeading.setAlignment(Pos.CENTER_LEFT); billHeading.getStyleClass().add("bill-header");
         VBox footer = new VBox(8, field("Ghi chú cho bếp", note), new Separator(),
-                label("Tổng thanh toán", "muted"), total, pay, newOrder, cancelDraft);
+                label("Tổng thanh toán", "muted"), total, field("Phương thức", paymentMethod), pay,
+                reconcileBank, changeToCash, closeBankWait, newOrder, cancelDraft);
         footer.getStyleClass().add("bill-footer");
         VBox bill = new VBox(10, billHeading, billState, billScroll, footer);
         bill.getStyleClass().add("bill"); bill.setMinWidth(400); bill.setPrefWidth(400); bill.setMaxWidth(400);
-        HBox columns = new HBox(18, catalog, bill); VBox.setVgrow(columns, Priority.ALWAYS);
+        ScrollPane billPane = scroll(bill); billPane.setFitToHeight(true);
+        billPane.setMinWidth(420); billPane.setPrefWidth(420); billPane.setMaxWidth(420);
+        HBox columns = new HBox(18, catalog, billPane); VBox.setVgrow(columns, Priority.ALWAYS);
         salesView = new VBox(columns);
         salesView.setId("sales-view");
     }
@@ -452,14 +517,34 @@ public final class PosWindow implements AutoCloseable {
         total.setText(money(cart.state() == Cart.State.PAID ? cart.receipt().total() : cart.total()));
         billState.getStyleClass().removeAll("paid-state", "warning-state");
         switch (cart.state()) {
-            case DRAFT -> { billState.setText("Đơn nháp · chưa gửi bếp"); pay.setText("Xác nhận đã nhận tiền"); }
-            case PENDING -> { billState.setText("Đang xác nhận thanh toán…\nGiữ nguyên đơn, không đóng ứng dụng."); pay.setText("Đang xác nhận…"); billState.getStyleClass().add("warning-state"); }
-            case UNKNOWN -> { billState.setText("Chưa rõ kết quả. Đơn đang khóa.\nThử lại cùng thanh toán, không thu tiền lần nữa.\nMã xác nhận: " + cart.payment().confirmation()); pay.setText("Thử lại cùng thanh toán"); billState.getStyleClass().add("warning-state"); }
-            case PAID -> { billState.setText("Đã thanh toán · " + cart.receipt().code() + "\nĐơn đã gửi bếp. Có thể mở Đơn mới ngay."); pay.setText("Đã thanh toán"); billState.getStyleClass().add("paid-state"); }
+            case DRAFT -> {
+                billState.setText(payments.method() == PaymentCoordinator.Method.TIEN_MAT ? "Đơn nháp · chưa gửi bếp" : payments.detail());
+                pay.setText(payments.method() == PaymentCoordinator.Method.TIEN_MAT ? "Xác nhận đã nhận tiền" : "Mở phiên chờ chuyển khoản");
+            }
+            case PENDING -> {
+                billState.setText(payments.detail() + "\nGiữ nguyên đơn, không đóng ứng dụng.");
+                pay.setText("Đang lưu thanh toán…"); billState.getStyleClass().add("warning-state");
+            }
+            case UNKNOWN -> {
+                billState.setText(payments.detail() + "\nMã xác nhận: " + cart.payment().confirmation());
+                pay.setText(payments.method() == PaymentCoordinator.Method.TIEN_MAT ? "Thử lại cùng thanh toán" : "Thử lại lưu cùng giao dịch");
+                billState.getStyleClass().add("warning-state");
+            }
+            case PAID -> {
+                billState.setText("Đã thanh toán · " + cart.receipt().code() + "\nĐơn đã gửi bếp. Có thể mở Đơn mới ngay.");
+                pay.setText("Đã thanh toán"); billState.getStyleClass().add("paid-state");
+            }
         }
-        pay.setDisable(cart.isEmpty() || cart.state() == Cart.State.PENDING || cart.state() == Cart.State.PAID);
+        if (payments.state() == PaymentCoordinator.State.LOST) billState.setText(payments.detail());
+        paymentMethod.setDisable(!editable || payments.isActive()); paymentMethod.setValue(payments.method());
+        boolean bank = payments.method() == PaymentCoordinator.Method.CHUYEN_KHOAN;
+        pay.setDisable(cart.isEmpty() || cart.state() == Cart.State.PENDING || cart.state() == Cart.State.PAID
+                || (bank && cart.isEditable() && !payments.canOpenWait()) || (cart.state() == Cart.State.UNKNOWN && !payments.canRetryPayment()));
         showNode(newOrder, cart.state() == Cart.State.PAID);
-        showNode(pay, cart.state() != Cart.State.PAID);
+        showNode(pay, cart.state() != Cart.State.PAID && (!bank || editable || payments.canRetryPayment()));
+        showNode(reconcileBank, payments.isActive() && payments.state() != PaymentCoordinator.State.LOST);
+        showNode(closeBankWait, payments.canCloseWait());
+        showNode(changeToCash, payments.canCloseWait());
         showNode(cancelDraft, editable);
         cancelDraft.setDisable(!editable || (cart.isEmpty() && cart.note().isEmpty()));
         updateMenuSelection(lines);
@@ -467,29 +552,65 @@ public final class PosWindow implements AutoCloseable {
     }
 
     private void submitPayment() {
-        if (cart.state() == Cart.State.DRAFT && !confirm(stage, "Xác nhận đã nhận tiền?", "Chỉ xác nhận khi đã kiểm tra nhận đủ " + money(cart.total()) + ". Đơn sẽ được khóa và gửi bếp.")) return;
-        Cart.Payment payment;
-        try { payment = cart.beginPayment(); } catch (RuntimeException failure) { status.setText(message(failure)); return; }
-        renderCart(); status.setText("Đang gửi xác nhận thanh toán…");
-        long epoch = session;
-        client.pay(payment.confirmation(), payment.lines(), payment.note()).whenComplete((result, failure) -> fx(() -> {
-            if (!valid(epoch)) return;
-            if (failure != null) {
-                Throwable cause = unwrap(failure);
-                cart.paymentFailed(!(cause instanceof ApiException api) || api.outcomeUnknown());
-                status.setText(message(failure));
-            } else {
-                try {
-                    cart.paymentSucceeded(result);
-                    status.setText("Đã thanh toán " + result.code() + " · " + money(result.total()));
-                    refreshOrders();
-                } catch (RuntimeException invalid) {
-                    cart.paymentFailed(true);
-                    status.setText("Kết quả chưa khớp lần xác nhận. Giữ nguyên đơn và thử lại cùng thanh toán.");
+        attempt(() -> {
+            if (payments.canRetryPayment()) { payments.retryPayment(); return; }
+            if (payments.method() == PaymentCoordinator.Method.CHUYEN_KHOAN) { payments.startBankWait(); return; }
+            if (!confirm(stage, "Xác nhận đã nhận tiền?", "Chỉ xác nhận khi đã kiểm tra nhận đủ " + money(cart.total()) + ". Đơn sẽ được khóa và gửi bếp.")) return;
+            payments.payCash();
+        });
+    }
+
+    private void queueSpeaker(SpeakerService.Event event) {
+        if (!speakerEvents.offer(event)) speakerOverflow.set(true);
+        if (speakerDrainScheduled.compareAndSet(false, true)) Platform.runLater(this::drainSpeaker);
+    }
+
+    private void drainSpeaker() {
+        try {
+            if (closed) { speakerEvents.clear(); return; }
+            if (speakerOverflow.getAndSet(false)) payments.onSpeaker(new SpeakerService.Fault("Hàng đợi UI loa đầy; cần đọc bù."));
+            for (int i = 0; i < 64; i++) {
+                SpeakerService.Event event = speakerEvents.poll();
+                if (event == null) break;
+                receiveSpeaker(event);
+            }
+        } finally {
+            speakerDrainScheduled.set(false);
+            if ((!speakerEvents.isEmpty() || speakerOverflow.get()) && speakerDrainScheduled.compareAndSet(false, true)) Platform.runLater(this::drainSpeaker);
+        }
+    }
+
+    private void receiveSpeaker(SpeakerService.Event event) {
+        if (closed) return;
+        if (event instanceof SpeakerService.Frame frame) {
+            String reply = SpeakerProtocol.nullableText(frame.value(), "reply_to");
+            String operation = reply == null ? null : provisioning.get(reply);
+            String type = frame.value().path("type").asText();
+            if (operation != null && (type.equals("RESULT") || type.equals("ERROR"))) {
+                boolean pending = type.equals("RESULT") && frame.value().path("ok").asBoolean(false) && frame.value().path("code").asText().equals("PENDING");
+                if (!pending) {
+                    provisioning.remove(reply);
+                    if (speakerConfigResult != null) speakerConfigResult.setText(type.equals("RESULT") && frame.value().path("ok").asBoolean(false)
+                            ? operation + " đã được ESP32 xác nhận lưu. Kiểm tra Wi-Fi/API thực bên trên; chưa đồng nghĩa sẵn sàng nhận tiền."
+                            : operation + " bị ESP32 từ chối. Kiểm tra cấu hình, trạng thái và phiên đang hoạt động.");
                 }
             }
-            renderCart();
-        }));
+        } else if (event instanceof SpeakerService.Timeout timeout && provisioning.remove(timeout.messageId()) != null && speakerConfigResult != null) {
+            speakerConfigResult.setText("Lưu cấu hình chưa có kết quả rõ. Không coi là sẵn sàng; kiểm tra STATUS rồi gửi lại khi không có phiên.");
+        }
+        payments.onSpeaker(event);
+    }
+
+    private void paymentChanged() {
+        if (closed) return;
+        if (speakerStatus != null) speakerStatus.setText(speakerDeviceText());
+        if (speakerConfigStatus != null) speakerConfigStatus.setText(speakerDeviceText() + "\n" + payments.detail());
+        if (shell == null || billLines == null) return;
+        renderCart();
+        if (status != null) status.setText(payments.detail());
+        if (cart.state() == Cart.State.PAID && !cart.receipt().confirmation().equals(refreshedReceipt)) {
+            refreshedReceipt = cart.receipt().confirmation(); refreshOrders();
+        }
     }
 
     private void createOrders() {
@@ -689,6 +810,7 @@ public final class PosWindow implements AutoCloseable {
     }
 
     private void logout() {
+        if (payments.blocksLeaving()) { status.setText("Không đăng xuất làm mất phiên. Đóng phiên rõ trước nhận tiền hoặc xử lý cùng giao dịch đã nhận."); return; }
         if (cart.state() == Cart.State.PENDING || cart.state() == Cart.State.UNKNOWN) {
             status.setText("Không đăng xuất khi thanh toán chưa rõ kết quả. Thử lại cùng thanh toán; có thể dùng Đăng nhập lại POS nếu phiên đã hết hạn."); return;
         }
@@ -699,7 +821,7 @@ public final class PosWindow implements AutoCloseable {
         shell.setDisable(true);
         client.logout().whenComplete((ignored, failure) -> fx(() -> {
             if (!valid(epoch)) return;
-            if (cart.state() == Cart.State.PAID) cart.newOrder(); else cart.clearDraft();
+            if (cart.state() == Cart.State.PAID) payments.newOrder(); else cart.clearDraft();
             menu = List.of(); categories = List.of(); images.clear(); completing.clear();
             showLogin();
         }));
@@ -737,6 +859,7 @@ public final class PosWindow implements AutoCloseable {
     }
 
     private void openAdmin() {
+        if (payments.blocksLeaving()) { status.setText("Không rời bill đang khóa sang quản trị menu."); return; }
         if (admin != null) { navigate(adminContent); return; }
         admin = new SupabaseClient(config);
         long epoch = ++adminEpoch;
@@ -1010,15 +1133,89 @@ public final class PosWindow implements AutoCloseable {
     }
 
     @Override public void close() {
+        if (closed || payments.blocksLeaving()) return;
+        closed = true; ++session; liveDebounce.stop(); closeAdmin(); discovery.close(); serial.close(); speaker.close(); client.close(); images.clear();
+    }
+
+    private void devicesChanged() {
         if (closed) return;
-        closed = true; ++session; liveDebounce.stop(); closeAdmin(); serial.close(); client.close(); images.clear();
+        if (serialStatus != null) serialStatus.setText(discovery.status(UartDiscovery.Role.TFT).text() + "\n" + serial.status().text());
+        paymentChanged();
+    }
+
+    private String speakerDeviceText() {
+        return discovery.status(UartDiscovery.Role.SPEAKER).text() + "\n" + payments.deviceStatus();
     }
 
     private Label serialStatusLabel() {
-        serialStatus = label(serial.status().text(), "live-status");
+        serialStatus = label(discovery.status(UartDiscovery.Role.TFT).text() + "\n" + serial.status().text(), "live-status");
         serialStatus.setId("uart-status");
         serialStatus.setWrapText(true);
         return serialStatus;
+    }
+
+    public SpeakerService speakerService() { return speaker; }
+    public PaymentCoordinator paymentCoordinator() { return payments; }
+
+    private Label speakerStatusLabel() {
+        speakerStatus = label(speakerDeviceText(), "live-status");
+        speakerStatus.setId("speaker-status"); speakerStatus.setWrapText(true);
+        return speakerStatus;
+    }
+
+    private void configureSpeaker() {
+        if (speakerDialog != null && speakerDialog.isShowing()) { speakerDialog.getDialogPane().getScene().getWindow().requestFocus(); return; }
+        Dialog<Void> dialog = new Dialog<>(); speakerDialog = dialog;
+        dialog.initOwner(stage); dialog.setTitle("Loa chuyển khoản — UART riêng, SePay v1"); style(dialog);
+        TextField ssid = new TextField(); ssid.setId("speaker-ssid");
+        PasswordField wifiPassword = new PasswordField(); wifiPassword.setId("speaker-wifi-password");
+        PasswordField token = new PasswordField(); token.setId("speaker-sepay-token");
+        TextField account = new TextField(); account.setId("speaker-bank-account");
+        account.setPromptText("Số tài khoản nhận, chỉ gồm chữ số; giữ số 0 ở đầu");
+        Label result = label("Secret chỉ gửi tới ESP32 qua UART, không lưu trên máy tính. Lưu cấu hình không có nghĩa API đã sẵn sàng.", "muted");
+        result.setId("speaker-config-result");
+        speakerConfigResult = result;
+        speakerConfigStatus = label(speakerDeviceText(), "muted"); speakerConfigStatus.setId("speaker-config-status");
+        Button rescan = button("Tìm lại thiết bị tự động", "secondary", () -> {
+            discovery.rescan();
+            result.setText("Chỉ tìm cổng chưa được sở hữu; không ngắt thiết bị đang nối hoặc đổi UID trong phiên.");
+        });
+        rescan.setId("uart-rescan");
+        Button saveWifi = button("Gửi và lưu Wi-Fi trên ESP32", "primary", () -> {
+            try {
+                if (!payments.canConfigure()) throw new IllegalStateException("Không đổi cấu hình khi đang có phiên hoặc phiên cũ chưa xử lý.");
+                if (!speaker.ready()) throw new IllegalStateException("Chờ nhận diện ESP32 và STATUS thật trước.");
+                if (!provisioning.isEmpty()) throw new IllegalStateException("Chờ lệnh cấu hình trước có kết quả rõ.");
+                required(ssid.getText(), 32, "SSID");
+                if (wifiPassword.getText().length() > 64) throw new IllegalArgumentException("Mật khẩu Wi-Fi tối đa 64 ký tự.");
+                String id = speaker.command("CONFIG_WIFI", SpeakerProtocol.fields().put("ssid", ssid.getText()).put("password", wifiPassword.getText()).put("save", true));
+                provisioning.put(id, "Wi-Fi");
+                result.setText("Đã gửi Wi-Fi; chờ kết quả lệnh và trạng thái Wi-Fi thực.");
+            } catch (RuntimeException failure) { result.setText(message(failure)); }
+            finally { wifiPassword.clear(); }
+        });
+        saveWifi.setId("speaker-save-wifi");
+        Button saveSepay = button("Gửi và lưu SePay v1 trên ESP32", "primary", () -> {
+            try {
+                if (!payments.canConfigure()) throw new IllegalStateException("Không đổi cấu hình khi đang có phiên hoặc phiên cũ chưa xử lý.");
+                if (!speaker.ready()) throw new IllegalStateException("Chờ nhận diện ESP32 và STATUS thật trước.");
+                if (!provisioning.isEmpty()) throw new IllegalStateException("Chờ lệnh cấu hình trước có kết quả rõ.");
+                required(token.getText(), 512, "Token SePay v1"); required(account.getText(), 128, "Số tài khoản nhận");
+                String id = speaker.command("CONFIG_SEPAY", SpeakerProtocol.fields().put("token", token.getText().strip()).put("account_number", account.getText()).put("save", true));
+                provisioning.put(id, "SePay v1");
+                result.setText("Đã gửi SePay v1; chờ kết quả lệnh. Không yêu cầu khách chuyển khi API chưa sẵn sàng.");
+            } catch (RuntimeException failure) { result.setText(message(failure)); }
+            finally { token.clear(); }
+        });
+        saveSepay.setId("speaker-save-sepay");
+        VBox body = new VBox(10, label("TFT và loa luôn tự nhận diện trên USB–UART; không chọn COM bằng tay.", "muted"), rescan,
+                speakerConfigStatus, field("SSID", ssid), field("Mật khẩu Wi-Fi", wifiPassword), saveWifi, new Separator(),
+                field("SePay User API v1 Bearer token", token), field("Số tài khoản", account), saveSepay, result);
+        body.setPadding(new Insets(16)); body.setPrefWidth(570);
+        ScrollPane content = scroll(body); content.setPrefViewportHeight(620);
+        dialog.getDialogPane().setContent(content); dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+        dialog.setOnHidden(event -> { wifiPassword.clear(); token.clear(); speakerConfigStatus = null; speakerConfigResult = null; speakerDialog = null; });
+        dialog.show();
     }
 
     private boolean valid(long epoch) { return !closed && epoch == session; }

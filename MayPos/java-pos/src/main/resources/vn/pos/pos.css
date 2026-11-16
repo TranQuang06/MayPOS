@@ -75,6 +75,9 @@
 .list-cell { -fx-background-color: #FFFFFF; -fx-text-fill: #182C35; -fx-padding: 10 12; }
 .list-cell:filled:hover { -fx-background-color: #E8F4F1; }
 .list-cell:filled:selected { -fx-background-color: #087F72; -fx-text-fill: #FFFFFF; }
+/* A frozen payment method is still essential bill information. */
+#payment-method:disabled { -fx-opacity: 1; }
+#payment-method:disabled .list-cell { -fx-opacity: 1; -fx-background-color: #EEF3F4; -fx-text-fill: #182C35; }
 .check-box { -fx-min-height: 44; -fx-padding: 8 0; -fx-text-fill: #182C35; }
 .check-box .box { -fx-border-color: #7A9099; -fx-border-radius: 4; -fx-background-radius: 4; -fx-background-color: #FFFFFF; -fx-padding: 5; }
 .check-box:selected .box { -fx-background-color: #087F72; -fx-border-color: #087F72; }

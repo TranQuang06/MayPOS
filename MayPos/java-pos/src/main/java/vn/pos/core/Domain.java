@@ -25,4 +25,23 @@ public final class Domain {
                                 String note, List<OrderLine> lines) {
         public PaymentResult { lines = List.copyOf(lines); }
     }
+
+    /** Snapshot identity ignores presentation order and numeric scale, never names/prices/quantities. */
+    public static boolean sameSnapshot(List<OrderLine> left, List<OrderLine> right) {
+        if (left.size() != right.size()) return false;
+        boolean ordered = true;
+        for (int i = 0; i < left.size(); i++) if (!sameLine(left.get(i), right.get(i))) { ordered = false; break; }
+        if (ordered) return true;
+        var a = new java.util.ArrayList<>(left);
+        var b = new java.util.ArrayList<>(right);
+        a.sort(java.util.Comparator.comparing(OrderLine::code));
+        b.sort(java.util.Comparator.comparing(OrderLine::code));
+        for (int i = 0; i < a.size(); i++) if (!sameLine(a.get(i), b.get(i))) return false;
+        return true;
+    }
+
+    private static boolean sameLine(OrderLine a, OrderLine b) {
+        return a.code().equals(b.code()) && a.name().equals(b.name()) && a.quantity() == b.quantity()
+                && a.price().compareTo(b.price()) == 0;
+    }
 }

@@ -36,3 +36,23 @@ Thumbs.db
 *.hprof
 *.dump
 *.backup
+
+# Embedded IDE/browser workspace caches and generated build state
+**/.metadata/
+**/.pio/
+*.dep
+*.pdb
+*.wdb
+*.wed
+
+# PCB editor caches, locks, local history and recovery copies
+**/.history/
+**/History/
+**/__Previews/
+**/Project Outputs for */
+**/_restore_backup_*/
+*-backups/
+*.bak
+*.lck
+*.kicad_prl
+*.PrjPcbStructure

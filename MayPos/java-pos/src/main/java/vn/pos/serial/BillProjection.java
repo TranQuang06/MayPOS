@@ -14,6 +14,8 @@ import java.util.Objects;
 /** Pure projection of the active bill, never a kitchen/history order. */
 public final class BillProjection {
     private static final ObjectMapper JSON = new ObjectMapper();
+    // Portrait TFT: (240 px - 2 * 8 px margins) / 8 px per glyph.
+    private static final int DETAIL_COLUMNS = 28;
     private BillProjection() { }
 
     public record Screen(String title, String status, String total, int page, int pages, List<String> lines) {
@@ -23,7 +25,7 @@ public final class BillProjection {
             if (page < 1 || page > pages || pages > 65535 || lines.size() > 10)
                 throw new IllegalArgumentException("Invalid TFT page");
             for (String line : lines) {
-                if (!line.equals(clean(line)) || points(line) > 20)
+                if (!line.equals(clean(line)) || points(line) > DETAIL_COLUMNS)
                     throw new IllegalArgumentException("Invalid TFT line");
             }
         }
@@ -44,7 +46,7 @@ public final class BillProjection {
             lines = List.copyOf(lines);
             if (lines.size() > 655350) throw new IllegalArgumentException("Too many TFT pages");
             for (String line : lines)
-                if (!line.equals(clean(line)) || points(line) > 20) throw new IllegalArgumentException("Invalid TFT line");
+                if (!line.equals(clean(line)) || points(line) > DETAIL_COLUMNS) throw new IllegalArgumentException("Invalid TFT line");
         }
         public int pages() { return Math.max(1, (lines.size() + 9) / 10); }
         public Screen screen(int index) {
@@ -102,7 +104,7 @@ public final class BillProjection {
         if (normalized.isEmpty()) { lines.add(""); return; }
         int remaining = points(normalized);
         for (int start = 0; start < normalized.length();) {
-            int count = Math.min(20, remaining);
+            int count = Math.min(DETAIL_COLUMNS, remaining);
             int end = normalized.offsetByCodePoints(start, count);
             lines.add(normalized.substring(start, end)); start = end; remaining -= count;
         }

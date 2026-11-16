@@ -43,12 +43,22 @@ class BillProjectionTest {
             assertEquals(6, tree.size());
             assertEquals("60.000 VND", tree.get("total").asText());
             for (String line : screen.lines()) {
-                assertTrue(line.codePointCount(0, line.length()) <= 20);
+                assertTrue(line.codePointCount(0, line.length()) <= 28);
                 reconstructed.add(line);
             }
         }
         assertEquals(snapshot.lines(), reconstructed);
         assertEquals(expected.toString(), String.join("", reconstructed));
+    }
+
+    @Test void portraitDetailUsesAll28CellsBeforeWrappingWithoutDroppingThe29th() {
+        Cart cart = new Cart();
+        cart.add(item("A", "ắ".repeat(25), "1000"));
+        var snapshot = BillProjection.from(cart);
+        assertEquals(List.of("1 x " + "ắ".repeat(24), "ắ"), snapshot.lines());
+        assertEquals(snapshot.lines(), snapshot.screen(0).lines());
+        assertThrows(IllegalArgumentException.class, () ->
+                new BillProjection.Screen("Bill", "Chờ", "0 VND", 1, 1, List.of("ắ".repeat(29))));
     }
 
     @Test void normalizesVietnameseAndNeverSplitsSupplementaryCodePoints() throws Exception {

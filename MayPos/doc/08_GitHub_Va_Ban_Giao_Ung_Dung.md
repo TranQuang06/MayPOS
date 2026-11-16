@@ -15,7 +15,7 @@ Repository: <https://github.com/TranQuang06/MayPOS>, remote `origin`, nhánh tí
 | Supabase | Migrations, smoke scripts, `package.json`/lock, README, `client-config.json` công khai | `node_modules/`, password/Auth token, DB dump, service-role/secret key |
 | Tài liệu | `doc/`, `MayPos/doc/` và README các module | Bằng chứng chứa bí mật hoặc dữ liệu xuất hosted chưa được phép công bố |
 
-`.gitignore` không bảo vệ file đã được track từ trước; vẫn phải xem staged diff. Không thay publishable key trong source bằng secret và không đưa password vào cấu hình để người clone “chạy ngay”. Máy khác nhập mật khẩu riêng trong app và tự cấu hình Android SDK local.
+`.gitignore` không bảo vệ file đã được track từ trước; vẫn phải xem staged diff. Không thay publishable key trong source bằng secret và không đưa password vào cấu hình để người clone “chạy ngay”. Máy khác nhập mật khẩu riêng trong app và tự cấu hình Android SDK local. Với thiết kế loa 04/11, không commit SSID/mật khẩu thực, token SePay, bản dump NVS hoặc log UART có secret; thiết bị được cấu hình riêng qua GUI Java/UART hiện có. NVS trên ESP32 không phải Auth storage của Java.
 
 ## 3. Kiểm tra theo loại thay đổi
 
@@ -39,6 +39,6 @@ Chu kỳ bình thường POS → bếp → POS đã được người dùng xác
 
 ## 5. Ranh giới bàn giao hiện tại
 
-GitHub quản lý mã nguồn và tài liệu, không phải database thứ hai hoặc kênh gửi lệnh thiết bị. Hệ thống vẫn online một Java POS + một Android bếp, Supabase-only; UART/TFT được mở 19/10 theo [file09](09_UART_TFT.md), MQTT/dock/RF/loa hoãn. Không commit build output firmware; lưu source, cấu hình, linker/build scripts và tài liệu. Push không auto-deploy SQL.
+GitHub quản lý mã nguồn và tài liệu, không phải database thứ hai hoặc kênh gửi lệnh thiết bị. Hệ thống vẫn online một Java POS + một Android bếp, Supabase-only; UART/TFT theo [file09](09_UART_TFT.md), MQTT/dock/RF/thẻ hoãn. Thiết kế 04/11 đã chốt Java chọn tiền mặt xác nhận thủ công hoặc chuyển khoản tự RPC sau giao dịch SePay hợp lệ từ ESP32 qua USB–UART riêng; **đã hiện thực trong mã Java và firmware ESP32; kiểm chứng theo [file05 §16](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#16-triển-khai-java-và-esp32-ngày-04112026), chưa kiểm chứng phần cứng/SePay live**. Loa dùng MAX98357A/I2S, không TFT/QR khối loa, không chiếm COM7 của TFT; cấu hình Wi-Fi qua Java/UART, lưu NVS ESP32. Chuẩn tại [root08](../../doc/08_Loa_Chuyen_Khoan.md), [root07](../../doc/07_Giao_Tiep_He_Thong.md); bàn giao tài liệu không chứng minh chức năng đã chạy. Không commit build output firmware; lưu source, cấu hình mẫu không secret, linker/build scripts và tài liệu. Push không auto-deploy SQL. Đợt này chỉ cập nhật `MayPos/doc/`, không sửa source/SQL hoặc chạy các lệnh nghiệm thu hướng dẫn ở trên.
 
 [Chỉ mục ứng dụng](README.md) · [Quy trình GitHub chung](../../doc/13_Quy_Trinh_GitHub_Va_Phien_Ban.md)

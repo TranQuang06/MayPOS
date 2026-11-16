@@ -1,10 +1,10 @@
 # Context triển khai POS Java và Android bếp
 
-Bản4.2, ngày15/10/2026. [Chỉ mục](README.md) · [Schema/setup thật](../supabase/README.md) · [Quyết định kỹ thuật](07_Dinh_Huong_Supabase_ServerPos.md).
+Bản4.4, ngày04/11/2026. [Chỉ mục](README.md) · [Schema/setup thật](../supabase/README.md). Java/ESP32 đã được cho phép triển khai; không đổi SQL/Android.
 
 ## 1. Nhiệm vụ hiện tại
 
-Java POS và Android bếp đã có một chu kỳ UI thanh toán → bếp nhận/xong → POS hoàn tất do người dùng xác nhận tại [file05 §11](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận). Không chạy lại để xác minh. UART/TFT mở riêng 19/10/2026; MQTT/dock/RF/loa vẫn hoãn.
+Happy path tiền thủ công cũ ở nhật ký §11 giữ riêng. Sau cutover User API v1/UART revision 2, **người dùng xác nhận khoản chuyển mới → loa đọc → Java tự thanh toán → bếp nhận đơn**, theo §19; không có mã đơn/số tiền mới để tự gán từ lịch sử. Không chạy lại chu kỳ để xác minh hoặc suy mọi lỗi/hiệu năng đều PASS. UART/TFT có nhật ký riêng, dock/RF/thẻ vẫn hoãn.
 
 ## 2. Bối cảnh/nguồn ưu tiên
 
@@ -20,6 +20,8 @@ hoặc source không tự thành bằng chứng cài APK/Realtime/lifecycle PASS
 ## 3. Kiến trúc chạy giai đoạn này
 
 Java UI→Supabase Auth/PostgREST/RPC, Android→Auth/projection/receive/done. Supabase chỉ menu/đơn/bếp; không local HTTP server/JDBC/MySQL/SQLite/Room/offline DB. Bổ sung Java→UART→STM32→TFT theo [file09](09_UART_TFT.md) từ 19/10/2026, không prerequisite nghiệp vụ; MQTT/dock/RF vẫn hoãn. Payment/complete không gate thẻ/TFT; ma_the NULL.
+
+SePay User API v1 → ESP32 → JSON-LF2/account_number → Java quyết định tiền → RPC → bếp; âm thanh MAX98357A không là receipt. UART discovery11/11 tự nhận cả `ESP32_SPEAKER`/EFuse UID và `STM32_TFT`/UID96, không chọn COM7/tắt TFT. TFT hiện hành F103C8 v3/240×320/binary1, không F411 cũ. Chuẩn [root08](../../doc/08_Loa_Chuyen_Khoan.md)/[root07 §12.6](../../doc/07_Giao_Tiep_He_Thong.md#126-tự-nhận-dạng-và-phân-cổng-uart--11112026). §19 proof tiền thật trước discovery, §20 proof thay đổi mới; §16–18 lịch sử.
 
 ## 4. Công nghệ đã chọn
 
@@ -62,11 +64,17 @@ Android lấy cấu hình public từ assets tạo khi build; sửa `MayPos/supa
 
 ## 5. Tổ chức Java
 
+Source map: ui/PaymentCoordinator giữ state/khóa phiên, serial/SpeakerProtocol wire revision 2, serial/SpeakerService worker UART; ui/PosWindow chọn phương thức/cổng riêng, Wi-Fi/password và User API v1 token/account_number. Cart đóng băng UUID/snapshot; Domain.sameSnapshot so numeric/món không phụ thuộc thứ tự; SupabaseClient RPC hiện có, không thêm schema. Firmware ESP32_LoaThongBao, không tạo client/framework khác.
+
+Kết quả §19: 22 tests Java PASS, native core PASS, firmware v1 build/nạp/API/audio thật; người dùng xác nhận một happy path chuyển mới → loa → Java tự thanh toán → bếp nhận. §16–18 giữ lịch sử. Chưa có số đo heap/stack thấp nhất/quota/độ trễ hoặc proof mọi mất mạng/restart/burst; không chạy lại happy path để xác minh.
+
 UI/views, services nghiệp vụ, Auth/API client, Realtime client. Không duplicate logic database transaction; Supabase RPC state validation. Network executor/CompletableFuture, Platform.runLater chỉ updates UI, cancel subscriptions khi đóng, callback theo mã đơn/UUID để không overwrite draft mới. Không yêu cầu pattern/framework DI phức tạp.
 
 ## 6. UI bán hàng
 
-Menu danh mục/ô ảnh/tên/giá, cùng món gộp qty/tăng/giảm/xóa, một note bill, tổng tạm. Nháp RAM/hủy local trước thanh toán, không cloud draft. Payment UUID stable/payload freeze, pending button disabled; server trả snapshot+total+mã đơn, paid immutable; Đơn mới ngay sau confirmed commit. Danh sách phục vụ riêng/kitchen done highlight, no card/call buttons until real integration. Java giữ một workspace fullscreen, không resize/Esc/windowed; thiết kế chung và layout riêng tại [file03 §8](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-maypos-sáng-xanh-ngọc). Lịch sử Java11 tests/42 fullscreen smoke bằng fixture RAM tại §8.6 không chứng minh UI Android hoặc hosted RPC; không marketing/dummy connections.
+Menu danh mục/ô ảnh/tên/giá, cùng món gộp qty/tăng/giảm/xóa, một note bill, tổng tạm. Nháp RAM/hủy local trước thanh toán, không cloud draft. Payment UUID stable/payload freeze, pending button disabled; server trả snapshot+total+mã đơn, paid immutable; Đơn mới ngay sau confirmed commit. Danh sách phục vụ riêng/kitchen done highlight, no card/call buttons until real integration. Java giữ một workspace maximized, resizable, không fullscreen; thiết kế chung và layout riêng tại [file03 §8](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-maypos-sáng-xanh-ngọc). Lịch sử Java11 tests/42 fullscreen smoke bằng fixture RAM tại §8.6 không chứng minh UI Android hoặc hosted RPC; không marketing/dummy connections.
+
+**Bổ sung thiết kế 04/11, đã hiện thực trong UI Java:** chọn `TIEN_MAT` hoặc `CHUYEN_KHOAN`; tiền mặt giữ nút xác nhận nhận tiền, chuyển khoản có mở/chờ tiền/trạng thái thiết bị nhưng không nút xác nhận tiền. Khóa giỏ/snapshot/tổng/UUID khi chờ; một bill chờ tại một thời điểm. Cấu hình cổng loa/Wi-Fi thuộc Java; chỉ báo UART loa tách UART TFT và trạng thái API Supabase. Chi tiết tương tác và khóa phiên tại [file03](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md).
 
 ## 7. Auth/admin menu
 
@@ -75,6 +83,15 @@ Ba Auth email/password technical accounts pos/kitchen/admin, private.app_roles U
 ## 8. Thanh toán snapshot
 
 Java sends p_ma_xac_nhan UUID,p_mon array fields ma_mon/ten_mon/don_gia/so_luong,p_ghi_chu='',p_ma_the=NULL. Server validates types/basic bounds and computes sum snapshot, no current-menu price/name lookup or reload request. One stable UUID idempotency, same payload reordered items returns old result; different content same UUID conflict. Original Java–dock RAM reservation only future, absent now. No total trusted blindly from client. Server transaction Bill+details+progress, one progress row/order.
+
+### Hai phương thức — đã hiện thực trong source
+
+- `TIEN_MAT`: thu ngân xác nhận đã nhận tiền mới gọi RPC. `CHUYEN_KHOAN`: Java tự gọi cùng RPC khi một giao dịch tiền vào mới đúng tài khoản và đúng phiên có số tiền **>= tổng bill**. Không cộng dồn các khoản nhỏ, không dùng tiền thừa cho bill sau/không tự hoàn.
+- Một bill chờ/tổng/snapshot/UUID khóa. Baseline numeric ID trước WAIT_READY, clock cho TLS/mốc/boot; **không bank-date gate** theo lựa chọn người dùng vì giờ ngân hàng có thể làm tròn. Java giữ ID chuỗi/chống trùng và đọc bù theo ID số. Chấp nhận tiền thực tế cũ đồng bộ trễ thành ID mới có thể bị ghép nhầm, không hứa đối soát người gửi.
+- Không cần mã bill trong nội dung chuyển khoản; session ID chỉ nội bộ. Người dùng chấp nhận rủi ro tiền người khác đủ lớn trong phiên bị ghép nhầm; không tuyên bố xác định đúng người gửi.
+- Dành riêng transaction trước RPC; pending/unknown giữ cùng UUID/snapshot/transaction để đối chiếu/retry. RPC commit rõ mới cho đơn mới/bếp nhận; tiếng loa/ACK UART không phải commit.
+- Chỉ hủy/đổi tiền mặt trước nhận tiền và sau đóng phiên rõ. Đã nhận kể cả chưa đủ hoặc kết quả chưa rõ thì không hủy/đổi. Tiền muộn không chuyển sang bill sau. Mất Wi-Fi/UART giữ phiên/đọc bù đúng phiên; restart mất phiên chặn auto, kiểm tra thủ công ngoài luồng auto.
+- Phương thức/session/baseline/tập transaction ghép nằm ở Java RAM; không mặc định schema hiện có lưu phương thức/ID SePay. ESP32 NVS chỉ cấu hình/mốc audio, không cơ sở dữ liệu giao dịch thứ hai; mốc đọc loa không là dấu thanh toán. Không thêm cột/bảng/RPC/log cloud trong đợt này.
 
 ## 9. Luồng hai app
 
@@ -138,9 +155,11 @@ Current complete only bếp done+cashier serves/bấm; no card selection/return.
 
 MQTT Java–dock direct, four topics pos/dock/01/{lenh,phanhoi,sukien,xacnhan}; CAP/GOI/DUNG,final PHAN_HOI_LENH,TRA/XAC_NHAN_SU_KIEN. No kitchen MQTT/cloud log. QoS1/no retained/app dedup/allocation/seq in RAM,dừng pending GOI,callback repeats no second CAP,unknown physical action manual. ACK TRA session only,no durable cloud/exactly-once afterboot. No broker/client implementation current.
 
-## 22. Other hardware future
+## 22. TFT đã tích hợp và loa mới chốt thiết kế
 
-UART jSerialComm–STM32F411CEU6–ST7789 đã duyệt hướng A, 115200/8N1, UTF-8 tiếng Việt, phân trang, CRC/ACK theo [hợp đồng v1](../../STM32_HienBill/doc/02_Giao_Thuc_UART.md); [kết quả thực](../../STM32_HienBill/doc/05_Kiem_Chung.md) ghi riêng. Dock STM32–ESP32, thẻ STM8–nRF24L01+ và loa ESP32 SePay vẫn hoãn, không tự ghép thanh toán.
+TFT/UART jSerialComm–STM32–ST7789 theo hợp đồng riêng, không đổi bởi cutover loa; dock/RF/thẻ hoãn. Loa dùng **SePay User API v1 và wire UART revision 2**, account_number số tài khoản, không v2 fallback. Cập nhật kết quả ở nhật ký §19; tiền mặt/giỏ/bếp giữ nguyên nghiệp vụ.
+
+UART0 loa JSON-LF2, TFT F103 v3 binary1: hai role cùng bật, tự quét nonce/type/UID/wire và trao cùng handle, không COM cấu hình tay/SpeakerOnly. Phiên tiền pin UID và giữ kiểm boot/session/SYNC, không chuyển lệnh/secret sang ESP khác. Provisioning Wi-Fi/User API v1 token/account_number vào NVS chỉ sau nhận dạng/STATUS hợp lệ; Auth/session/dedup RAM-only. DIN25/BCLK26/LRCLK27/MAX98357A, không PSRAM; ESP8266Audio/MP3 hữu hạn/TLS bundle/lease xuyên decoder giữ nguyên. TEST_AUDIO không tạo tiền/bill, UID không là cloud receipt. Người dùng thử/nạp board sau, không gọi mô phỏng là PASS vật lý.
 
 ## 23. Security operational choices
 
@@ -150,7 +169,7 @@ Java có **Supabase publishable API key công khai**, không phải custom JavaS
 
 ## 24. Scope not expanded
 
-No workforce/shifts/multi-store/counters,kho/doanhthu dashboard,e-invoice,paper/QR/voucher/cash/refund/cancelpaid unless new request. No mocked device/seed fake users/default passwords or claimed end-to-end hardware. Artifacts gồm docs/schema/scripts, [Java POS](../java-pos/README.md) và [Android bếp](../android-kitchen/README.md); MQTT/dock chưa triển khai. Kết quả quan sát Java tại file05 §8, Android tại file05 §9.
+Không nhân sự/phân ca/nhiều cửa hàng/quầy, kho/dashboard doanh thu, e-invoice, in bill/QR/voucher hoặc sửa/hủy/hoàn tiền sau thanh toán. Tiền mặt và tự ghép chuyển khoản theo số tiền đã được duyệt **ở mức thiết kế** 04/11, không còn thuộc mục cấm phạm vi; không mở tự đối soát người gửi, cộng dồn hoặc tự hoàn. Không thiết bị giả/seed user giả/default password hoặc tuyên bố đã chạy end-to-end phần cứng loa. Artifacts gồm docs/schema/scripts, [Java POS](../java-pos/README.md) và [Android bếp](../android-kitchen/README.md); MQTT/dock chưa triển khai. Kết quả quan sát Java ở file05 §8, Android ở file05 §9; thiết kế mới không thay số kiểm chứng cũ.
 
 ## 25. Observed verification
 
@@ -162,7 +181,7 @@ Giới hạn “chưa receive/done/complete UI proof” ở đoạn ảnh lịch
 
 ## 26. Prerequisites and next actions
 
-Project hosted/schema/roles/email confirmed đã có; public config không chứa password. Java handshake HTTP401 đã sửa. Một happy path UI hai app đã được người dùng tự hoàn tất (§11); không chạy lại Auth/receive/done/complete để xác nhận. Tiếp tục tình huống còn lại ở §10, nhất là raw event/reconnect, vòng đời, retry/duplicate, admin/history/giữ draft và quan sát loại phiếu Android sau complete. Quyền cũ cho trợ lý nhận/làm xong một đơn nhưng không tự POS complete là lịch sử, không phải bước người dùng chưa hoàn tất hoặc quyền ghi mới toàn diện. Chỉ cần operator xác thực khi phiên thực sự cần đăng nhập cho công việc mới; mọi ghi dữ liệu ngoài phạm vi vẫn cần cho phép. Hardware sau, không đổi key/RLS/schema cho lỗi đã sửa.
+Java/ESP32 đã có source, Java đã kiểm chứng local theo [file05 §16](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#16-triển-khai-java-và-esp32-ngày-04112026). Tiếp tục build/debug firmware và UART/Wi-Fi/SePay/audio phần cứng theo quyền thực tế, không xây lại client hoặc đổi schema/Android. Không chạy lại chu kỳ manual người dùng để xác nhận; dock/RF/thẻ vẫn hoãn.
 
 ## 27. Sources
 
@@ -176,7 +195,7 @@ Phân tích học/không học và ảnh nguồn ở file03 §9.1; không có ch
 
 ## 28. Prompt next agent
 
-> Giữ hợp đồng năm bảng/RPC/JWT/RLS, payment UUID snapshot và bếp projection/ready-frame/lifecycle hiện có. Không lặp chu kỳ người dùng tại file05 §11 hoặc tự ghi hosted. UART/TFT hướng A theo file09 và STM32_HienBill/doc; build/debug/COM7/visual phải ghi bằng chứng riêng. MQTT/dock/RF/loa hoãn, không suy ACK hoặc NO-SOURCE thành nghiệm thu toàn bộ. Config Android đổi phải build/cài lại; không đưa secrets vào chat/repo.
+> Giữ Java/ESP32/TFT F103 v3 hiện có, theo root07 §12.6/root08/file09; hai role tự nhận trên COM bất kỳ, không COM7 cố định/tắt TFT/chọn COM. Snapshot/UUID/transaction locks/no-sum/no manual override giữ nguyên, không SQL/Android. §19 là tiền thật v1, §20 là discovery mới, không local fixture→hardware E2E. Người dùng chọn thử/nạp board sau, không mở COM/nạp/reset/gọi tiền để chứng minh. Khi được thử riêng phải giữ pin UID cùng boot/session/SYNC, không replay khoản cũ sang giỏ mới.
 
 Với nhiệm vụ **UI bếp**, dùng [prompt file06 §7](06_Huong_Dan_Viet_Bao_Cao_Va_Prompt.md#7-prompt-tiếp-tục-ui-android-theo-hợp-đồng-thống-nhất)
 và checklist thiết kế file03 §9.5; không coi đó là lệnh chạy mọi thử nghiệm

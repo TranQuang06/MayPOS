@@ -12,6 +12,7 @@ import vn.pos.core.Domain.OrderDetail;
 import vn.pos.core.Domain.OrderLine;
 import vn.pos.core.Domain.PaymentResult;
 import vn.pos.core.Domain.Progress;
+import static vn.pos.core.Domain.sameSnapshot;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -553,16 +554,6 @@ public final class SupabaseClient implements AutoCloseable {
             total = total.add(line.price().multiply(BigDecimal.valueOf(line.quantity())));
         }
         if (total.compareTo(MAX_MONEY) > 0) throw invalid("Tổng tiền vượt giới hạn cho phép.");
-    }
-    private static boolean sameSnapshot(List<OrderLine> left, List<OrderLine> right) {
-        if (left.size() != right.size()) return false;
-        List<OrderLine> sorted = new ArrayList<>(left);
-        sorted.sort(Comparator.comparing(OrderLine::code));
-        for (int i = 0; i < sorted.size(); i++) {
-            OrderLine a = sorted.get(i), b = right.get(i);
-            if (!a.code().equals(b.code()) || !a.name().equals(b.name()) || a.quantity() != b.quantity() || a.price().compareTo(b.price()) != 0) return false;
-        }
-        return true;
     }
     static String encode(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20"); }
     private static ApiException invalid(String message) { return new ApiException(0, "INVALID_INPUT", message, false); }

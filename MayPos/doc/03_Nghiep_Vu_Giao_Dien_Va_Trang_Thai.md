@@ -8,22 +8,53 @@ Một POS Java và một Android bếp online qua Supabase là phạm vi hiện 
 
 Phần thiết bị tương lai giữ ranh giới không lưu database theo [file 07](07_Dinh_Huong_Supabase_ServerPos.md); không áp điều kiện thu hồi thẻ vào RPC hiện tại.
 
+Hai phương thức đã có mã Java/ESP32; cutover 10/11 theo yêu cầu người dùng sang **SePay User API v1/account_number, UART revision 2**. Happy path tiền thủ công giữ giá trị riêng, không chứng minh auto. Nguồn: [luồng root](../../doc/05_Luong_Nghiep_Vu_Trang_Thai_Don.md), [loa](../../doc/08_Loa_Chuyen_Khoan.md), [UART loa](../../doc/07_Giao_Tiep_He_Thong.md#125-javaesp32-loa-hợp-đồng-uart-v2-cho-sepay-v1). Nhật ký §19 giữ kết quả mới, §16–18 giữ lịch sử.
+
 Từ 19/10/2026 bổ sung màn hình khách UART/TFT theo [file09](09_UART_TFT.md): DRAFT/PENDING/UNKNOWN/PAID được phản chiếu, bill đã trả giữ đến Đơn mới; không để sự kiện bếp hoặc xem lịch sử ghi đè bill khách hiện tại. Không chờ ACK để thanh toán/đơn mới/hoàn tất.
 
 ## 2. Màn hình POS
 
 - Đăng nhập tài khoản kỹ thuật POS bằng Supabase Auth. UI đăng nhập lỗi rõ, không dùng service_role để bỏ qua quyền.
 - Menu ô ảnh/tên/giá, nhóm theo danh mục, cùng món gộp lượng; tăng/giảm/xóa, một ghi chú chung, tổng tạm Java. Không ghi chú dòng/voucher/giảm giá.
-- Nháp trong RAM; hủy trước thanh toán chỉ bỏ nháp, không gửi cloud/bếp. Không có RPC lưu/hủy draft lúc này.
-- Xác nhận thanh toán chỉ khi API/token đủ dùng. Java sinh một UUID cho lần xác nhận, đóng băng snapshot khi chờ, khóa nhấn lặp.
+- Nháp trong RAM; trước mở phiên/nhận tiền, hủy chỉ bỏ nháp, không gửi cloud/bếp. Không có RPC lưu/hủy draft lúc này; thiết kế phiên chuyển khoản phải tuân thủ điều kiện đóng rõ ở §2.1.
+- Luồng hiện có xác nhận thanh toán khi API/token đủ dùng; Java sinh UUID, đóng băng snapshot khi chờ và khóa nhấn lặp. Thiết kế mới giữ cơ chế này nhưng tách tác nhân gọi RPC theo phương thức ở §2.1.
 - Supabase trả tổng từ snapshot đã lưu, mã đơn và nhãn thẻ NULL; UI khóa nội dung đã thanh toán, cho Đơn mới ngay sau kết quả thanh toán rõ. Không chờ dock/bếp nhận để bắt đầu nhập bill tiếp.
 - Danh sách phục vụ riêng: mã/giờ/món/lượng/note, chờ bếp nhận/đã nhận/đã xong. Xong đưa lên đầu/nổi bật, không gián đoạn draft hiện tại.
 - Nút Hoàn tất chỉ sau bếp xong; thu ngân giao món rồi bấm. Không gọi khách tự động, không fake trạng thái đã trả thẻ. RPC chỉ kiểm tra trạng thái đơn phù hợp, không sensor.
-- Không hiện nút Gọi/Dừng/Cấp, số thẻ khả dụng hoặc broker/COM giả trong giai đoạn này. Loa ngân hàng chưa tích hợp dữ liệu, xác nhận vẫn thủ công.
+- Không hiện nút Gọi/Dừng/Cấp, số thẻ khả dụng hoặc broker/COM giả trong giai đoạn này. Cấu hình cổng loa thật và chuyển khoản tự động là thiết kế đã duyệt ở §2.1–2.2, không mở lại dock/RF/thẻ.
 
 Mất RPC response: giữ UUID/payload, đọc hoặc gửi lại cùng UUID; không báo thành công từ timeout, không tạo đơn mới. Cùng UUID khác payload bị từ chối. Các request mạng async; UI cập nhật đúng mã đơn/UUID, không overwrite draft mới.
 
 Ảnh người dùng trước sửa: IntelliJ `Launcher.java`, POS `thungan@gmail.com`, `DH20261015-0002`, 7 × Mì tôm/70.000đ, không ghi chú; Chờ bếp nhận, nhận/xong Chưa có và Hoàn tất khóa là đúng trạng thái tại thời điểm đó. Sidebar lỗi Realtime là trước fix HTTP401; hosted authenticated join/snapshot signal sau sửa PASS. Ảnh `DH20261015-0003` chứng minh bill đã thanh toán. Các ảnh/giới hạn receive/done/complete UI cũ là lịch sử, đã có thêm chu kỳ người dùng xác nhận ở §11 nhưng không biết mã đơn của chu kỳ mới.
+
+### 2.1. Hai phương thức và trạng thái phiên Java — hợp đồng đã hiện thực trong mã
+
+- Cho chọn `TIEN_MAT` hoặc `CHUYEN_KHOAN`. **Tiền mặt giữ nút “Xác nhận nhận tiền”**, không phụ thuộc kết nối loa. **Chuyển khoản không có nút xác nhận tiền thủ công hoặc override tương đương**; Java chỉ tự gọi RPC hiện có sau khi xét một giao dịch hợp lệ.
+- Chỉ một bill chờ trên POS. Trước mở phiên, khóa snapshot món/giá/số lượng/ghi chú, tổng và UUID `ma_xac_nhan`. Phương thức, session và transaction ID chống lặp nằm trong RAM client, không là cột/trạng thái cloud mới.
+- Một giao dịch tiền vào mới, đúng tài khoản, thuộc đúng phiên và có số tiền `>=` toàn bộ tổng bill mới đủ; không cộng dồn khoản nhỏ, không dùng tiền dư cho bill sau, không tự hoàn. Không yêu cầu mã bill trong nội dung chuyển khoản; session/transaction ID chỉ nội bộ. Người dùng đã chấp nhận rủi ro tiền của người khác đủ lớn bị ghép nhầm.
+
+| Trạng thái UI thiết kế | Hiển thị và quyền thao tác |
+|---|---|
+| Nháp/chọn phương thức | Chưa khóa phiên; được sửa giỏ/chọn phương thức |
+| Đang mở phiên | Khóa snapshot/UUID; chưa báo khách sẵn sàng chuyển tiền. Chỉ chuyển sang chờ sau baseline SePay thành công và mốc mở tin cậy do hai bên thống nhất; loại giao dịch cũ/cùng giây không phân biệt được theo nguồn chuẩn 08 |
+| Đang chờ chuyển khoản | Hiện tổng cố định, trạng thái UART/Wi-Fi/API; không sửa giỏ. Hủy/đổi phương thức phải yêu cầu đóng phiên và chờ kết quả rõ, không chỉ bỏ nháp cục bộ |
+| Đã nhận nhưng chưa đủ | Hiện số tiền thực nhận và “Chưa đủ”; vẫn chờ một giao dịch mới tự đủ toàn bộ tổng, không hiển thị tổng cộng dồn như số tiền đã thanh toán. Khóa hủy/đổi tiền mặt/Đơn mới/thoát |
+| Đã dành riêng giao dịch (`RESERVED`) | Java dành riêng transaction cho UUID/snapshot **trước** gửi RPC; khóa hủy/đổi phương thức/Đơn mới/thoát, không chọn giao dịch khác trả cùng bill |
+| RPC pending/kết quả chưa rõ (`UNKNOWN`) | Giữ UUID/snapshot/transaction đã dành riêng; chỉ đối chiếu/retry cùng danh tính. Không mở bill mới, hủy, chuyển tiền mặt hoặc yêu cầu khách chuyển lại; không báo thành công từ tiếng loa/ACK/timeout |
+| RPC thành công | Mới báo đã thanh toán, đánh dấu transaction đã dùng và đóng phiên; cho Đơn mới ngay, bếp nhận sau commit như hiện có |
+| Đang đóng/đóng chưa rõ | Giữ khóa và phiên; chỉ hủy/đổi phương thức/thoát sau kết quả đóng rõ xác định chưa nhận tiền và đã xử lý sự kiện trước kết quả. Nếu đã nhận kể cả chưa đủ, quay về trạng thái tương ứng, không cho hủy/đổi tiền mặt |
+| Mất phiên do Java/ESP32 restart | Chặn auto cho phiên cũ, yêu cầu kiểm tra thủ công ngoài luồng auto; không có nút xác nhận chuyển khoản thay thế, không tự ghép bản ghi mới nhất vào giỏ mới |
+
+Nút Thoát ứng dụng, đóng Windows và thao tác đổi module/đăng xuất làm mất phiên không được là đường vòng bỏ khóa. Khi đang mở/chờ mà chưa nhận tiền, muốn rời phiên phải đóng rõ; khi có tiền, reserved hoặc unknown thì giữ phiên và chặn thao tác làm mất nó. Mất Wi-Fi/API/UART giữ bill chờ, báo lỗi; reconnect khi cả hai còn phiên phải đối chiếu và đọc bù mọi giao dịch đúng cửa sổ phiên, không chỉ giao dịch mới nhất. Không đủ mốc/phiên để đối chiếu thì dừng auto. Tiền đến muộn sau đóng không tự áp cho bill khác. Không hứa phục hồi durable hoặc exactly-once qua restart.
+
+### 2.2. Cấu hình loa và Wi-Fi — hợp đồng đã hiện thực trong mã
+
+PosWindow tự tìm cả TFT/loa và hiển thị role/UID/COM thật, không combobox chọn COM/nút kết nối thủ công hoặc chế độ SpeakerOnly. Discovery xác minh nonce/type/UID/wire trước nghiệp vụ; mỗi cổng một owner, phiên loa pin UID rồi vẫn kiểm boot/session/SYNC. Form login/workspace chỉ nhập SSID/password, User API v1 token/account_number chuỗi chữ số giữ số0 đầu; gửi tới loa đã nhận dạng + STATUS hợp lệ, xóa secret sau gửi, ESP32 lưu NVS. Không TFT/QR trong khối loa; TFT F103 v3 là role riêng tự bật. Nút Tìm lại không ngắt lease đang hoạt động; firmware cũ cần nạp mới, không fallback chọn COM.
+
+Wi-Fi và SePay User API v1 token/account_number được provisioning qua UART revision 2, ESP32 lưu NVS. Cấu hình v2 cũ không tự biến thành số tài khoản; phải nhập lại chủ động. Không phản hồi/log/commit secret, không gửi JWT/mật khẩu Supabase ra UART hoặc token ngân hàng sang cloud/bếp. Auth Java RAM-only; session/snapshot/ID/ACK ở RAM, mốc audio không là mốc thanh toán.
+
+Loa chỉ báo “Đã nhận … đồng”, không chứng minh bill commit; audio lỗi không chặn event về Java. PaymentCoordinator giữ khóa phiên/reserved/unknown, protocol/transport theo [07 §12.5](../../doc/07_Giao_Tiep_He_Thong.md#125-javaesp32-loa-hợp-đồng-uart-v2-cho-sepay-v1)/[08](../../doc/08_Loa_Chuyen_Khoan.md). Kết quả build/source/nhịp poll không thay giao dịch thật hoặc cloud commit.
+
 
 ## 3. Android bếp
 
@@ -63,7 +94,7 @@ POS lọc **ngày tạo đơn theo Asia/Ho_Chi_Minh**, tìm mã, mở chi tiết
 
 UI khóa thao tác sai state/đang chờ; backend vẫn Auth/RLS/validation/idempotency, UI không là security boundary. Lỗi HTTP/Auth không được công bố là commit thành công: hiển thị lỗi, đọc lại hoặc yêu cầu đăng nhập lại khi cần. Mất Realtime nhưng REST còn vẫn cho Refresh và RPC hợp lệ; không lấy live badge làm bằng chứng API chết hoặc thêm queue offline. “Chờ giao” chỉ là bếp đã làm xong, không đồng nghĩa thu ngân đã hoàn tất.
 
-Java restart đọc lại đơn/bếp; draft/UUID đang RAM có thể mất, không hứa phục hồi. Giai đoạn hiện tại không có mapping thẻ nên không thiết kế recovery thẻ để chặn apps. Khi bổ sung dock tương lai, đối chiếu thẻ thực tế/thiết lập phiên trước điều khiển; không dựng từ ma_the lịch sử.
+Java restart đọc lại đơn/bếp đã commit; draft/UUID đang RAM có thể mất, không hứa phục hồi. Thiết kế chuyển khoản ở §2.1 phải chặn auto khi mất phiên, kiểm tra thủ công ngoài auto trước mở phiên/baseline mới, không tái dựng từ tiền cũ. Giai đoạn hiện tại không có mapping thẻ nên không thiết kế recovery thẻ để chặn apps. Khi bổ sung dock tương lai, đối chiếu thẻ thực tế/thiết lập phiên trước điều khiển; không dựng từ ma_the lịch sử.
 
 ## 7. Vòng đời và lỗi tối thiểu của Android đã hiện thực
 
@@ -155,7 +186,8 @@ kiểm tra TalkBack/focus trên thiết bị.
   Giữ thanh tiêu đề và nút thu nhỏ/phóng to/đóng, cho khôi phục và resize.
   Khi khôi phục lần đầu dùng 90% vùng làm việc; chuyển module giữ kích thước/chế độ.
   Có nút Thoát ứng dụng; cả nút đóng Windows vẫn chặn thoát khi thanh toán
-  pending/UNKNOWN. Các kích thước px trong phần POS dưới đây không áp cho Android.
+  pending/UNKNOWN. Thiết kế mới còn chặn thoát khi đã nhận tiền/reserved và yêu cầu
+  đóng rõ phiên chưa nhận tiền theo §2.1. Các kích thước px dưới đây không áp cho Android.
 - Khung bán hàng gồm điều hướng trái 192px, danh mục món ở giữa co giãn,
   phiếu bên phải 400px; căn trái nhãn/tên, căn phải giá và tổng để đối chiếu nhanh.
 - Đầu danh mục gom tiêu đề, tìm kiếm và nhóm lọc một hàng cao 64px cuộn ngang.
@@ -168,7 +200,8 @@ kiểm tra TalkBack/focus trên thiết bị.
   giá/nút thêm; ảnh không có không được giả là món khác. Món đã chọn có viền
   cùng nhãn lượng; chọn tiếp vẫn gộp đúng món như nghiệp vụ hiện có.
 - Phiếu có đầu đề/số lượng, danh sách dòng cuộn riêng, ghi chú chung gọn hai dòng;
-  tổng và “Xác nhận nhận tiền” ghim dưới cùng, không bị đẩy khỏi vùng nhìn.
+  tổng và vùng chọn phương thức/trạng thái thanh toán ghim dưới cùng, không bị đẩy khỏi
+  vùng nhìn; “Xác nhận nhận tiền” chỉ dành cho tiền mặt trong thiết kế mới §2.1.
 - Đơn phục vụ dùng card tự chia cột theo chiều rộng (khoảng từ 420px/card),
   gồm mã/giờ, món/lượng, ghi chú, nhãn tiến trình và hành động đúng state.
   Bếp xong nổi bật và lên đầu; “Chờ giao” không đồng nghĩa `HOAN_TAT`.
@@ -196,9 +229,11 @@ cho lần UI mới; chu kỳ người dùng ở §1 không nghiệm thu theme m�
 
 Giữ nguyên API, Auth/RLS, UUID/idempotency, snapshot, khóa pending, nhận tự động
 sau full-snapshot ready-frame và ý nghĩa trạng thái §2–7. Đổi UI không đánh dấu
-PASS checklist API/lifecycle/Realtime còn mở trong file05. Không thêm dashboard/
-doanh thu, voucher, offline/local DB, thanh toán mới, in bill, tự ghép ngân hàng,
-dock/thẻ/broker/COM giả hoặc chức năng ngoài phạm vi vì sản phẩm tham khảo có chúng.
+PASS checklist API/lifecycle/Realtime còn mở trong file05. Hai phương thức và tự ghép
+chuyển khoản ở §2.1–2.2 là thiết kế được duyệt riêng, chưa phải kết quả đổi theme.
+Không thêm dashboard/doanh thu, voucher, offline/local DB, phương thức thanh toán
+ngoài hai phương thức đã duyệt, in bill, dock/thẻ/broker/COM giả hoặc chức năng
+ngoài phạm vi vì sản phẩm tham khảo có chúng.
 
 ### 8.5. Lịch sử smoke UI đợt đầu — bố cục cửa sổ đã được thay bởi §8.6
 

@@ -89,6 +89,14 @@ public final class Cart {
         if (!uncertain) payment = null;
     }
 
+    /** Release only after the speaker has reconciled a closed session with no incoming money. */
+    public void releaseUnpaidWait() {
+        if (state != State.PENDING || payment == null || uncertain)
+            throw new IllegalStateException("Không thể bỏ snapshot thanh toán chưa rõ.");
+        payment = null;
+        state = State.DRAFT;
+    }
+
     public void paymentSucceeded(PaymentResult result) {
         Objects.requireNonNull(result);
         if (state != State.PENDING || payment == null || !payment.confirmation().equals(result.confirmation()))

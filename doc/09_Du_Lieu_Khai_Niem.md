@@ -2,7 +2,9 @@
 
 [Chỉ mục](README.md) · [Luồng](05_Luong_Nghiep_Vu_Trang_Thai_Don.md) · [Giao tiếp](07_Giao_Tiep_He_Thong.md)
 
-Cập nhật 15/10/2026. Đây là mô tả schema đã hiện thực, không thiết kế tám bảng còn chờ chọn field/type. Nguồn chính xác: [migration 202610150001_menu_orders_kitchen.sql](../MayPos/supabase/migrations/202610150001_menu_orders_kitchen.sql); tài liệu không tạo SQL/schema mới.
+Cập nhật tài liệu 11/11/2026. Đây là mô tả schema đã hiện thực, không thiết kế tám bảng còn chờ chọn field/type. Nguồn chính xác: [migration 202610150001_menu_orders_kitchen.sql](../MayPos/supabase/migrations/202610150001_menu_orders_kitchen.sql). SePay User API v1/UART revision 2 theo [08](08_Loa_Chuyen_Khoan.md) và [07 §12.5](07_Giao_Tiep_He_Thong.md#125-javaesp32-loa-hợp-đồng-uart-v2-cho-sepay-v1) không đổi SQL/schema/RPC hoặc Android. Kiểm chứng ngày 10/11 ở [nhật ký §19](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026): người dùng xác nhận khoản chuyển mới → loa đọc → Java tự thanh toán → bếp nhận đơn. Không có mã đơn/số tiền mới, không suy bếp xong/hoàn tất; §16–18 là lịch sử.
+
+Cập nhật thiết kế dock ngày16/11/2026 chỉ phân biệt schema hiện hữu với hợp đồng lệnh Supabase tương lai; không sửa SQL hoặc tạo dữ liệu/migration.
 
 ## 14. Năm bảng public nghiệp vụ
 
@@ -14,7 +16,7 @@ Cập nhật 15/10/2026. Đây là mô tả schema đã hiện thực, không th
 | `chi_tiet_bill` | Bill/món/tên và đơn giá snapshot lúc bán/số lượng; cùng món gộp một dòng |
 | `tien_trinh_bep` | Một hàng/bill thanh toán: liên kết, mốc nhận/xong và dấu kết thúc/phiên bản theo migration |
 
-`private.app_roles` là kỹ thuật phân quyền `pos`, `kitchen`, `admin`, **không bảng nghiệp vụ thứ sáu**, không database thứ hai. Hosted project `lotjzhpkjjegffhrqvbw` là database duy nhất. Thiết kế `TheRung`, `LenhHeThong`, `CauHinh` cũ không còn bảng hoạt động; không lưu phân bổ/lệnh/sự kiện/lịch sử dock cloud hoặc private hardware DB.
+`private.app_roles` là kỹ thuật phân quyền `pos`, `kitchen`, `admin`, **không bảng nghiệp vụ thứ sáu**, không database thứ hai. Hosted project `lotjzhpkjjegffhrqvbw` là database duy nhất. `TheRung`, `LenhHeThong`, `CauHinh` cũ không phải bảng hoạt động. Thiết kế dock duyệt 16/11/2026 chọn Supabase làm đường lệnh, nhưng chưa thiết kế/hiện thực nơi lưu lệnh, bảng/RPC hoặc migration mới; năm bảng trên vẫn là schema thực tế.
 
 ### Snapshot, định danh và nháp
 
@@ -40,12 +42,28 @@ Android projection mã đơn/tên snapshot/số lượng/ghi chú, không tiền
 
 ### Realtime và bảo mật
 
-Postgres Changes chỉ `tien_trinh_bep`, INSERT/UPDATE gồm ended; không filter active-only làm mất kết thúc. Snapshot mở/reconnect thay UI, không replay/exactly-once. Java có mã nhưng ảnh người dùng đang báo lỗi kết nối Realtime; không lấy REST success thay delivery proof.
+Postgres Changes chỉ `tien_trinh_bep`, INSERT/UPDATE gồm ended; không filter active-only làm mất kết thúc. Snapshot mở/reconnect thay UI, không replay/exactly-once. Ảnh lỗi Java là trước fix; chu kỳ UI thủ công §11 và happy path tự động v1 §19 là hai bằng chứng riêng. Không lấy REST success thay delivery proof hoặc suy hai happy path chứng minh mọi packet/reconnect.
 
 Public publishable key có trong cấu hình Java/dùng chung; nghiệp vụ phải có user JWT, grants/RLS/RPC và `private.app_roles`. Không `service_role`/secret trong desktop/mobile. Mật khẩu/token/phiên Auth RAM, ảnh local/cấu hình client không nguồn dữ liệu bán offline.
 
-### Phần cứng tương lai chỉ RAM
+### Dock/thẻ tương lai: RAM vận hành và hợp đồng lệnh Supabase
 
-Giữ mô hình cấp/khe/rung, mã thẻ/khe cố định, lần cấp, thứ tự gọi–dừng–gọi lại, ID/payload/deadline và dedup ở RAM. Không đưa vào schema hiện tại hoặc bảng lịch sử/cloud logs. Retry cùng payload trong phiên; restart mất dữ liệu không có durable/exactly-once/recovery tự động. Cấp vật lý chưa rõ giữ/chặn thẻ kiểm tra thủ công; không tự cấp lại. Trả/ACK RAM, không cloud commit. Chi tiết vật lý ở [06](06_Dock_The_Rung.md).
+Thiết kế 16/11/2026 có đúng hai thẻ con; Java giữ chọn/phân bổ sau thanh toán và bếp nhận. Mã thẻ/khe cố định, lần cấp, thứ tự gọi–dừng–gọi lại, ID/payload/deadline và dedup vận hành ở RAM. Retry cùng payload trong phiên; restart mất dữ liệu, không durable/exactly-once/recovery tự động. Cấp vật lý chưa rõ giữ/chặn thẻ kiểm tra thủ công, không tự cấp lại hoặc giải phóng từ trạng thái boot.
+
+Đường lệnh được duyệt là **Supabase → ESP32 dock → UART → STM32 dock**, thay MQTT. Transport, xác thực thiết bị/RLS, payload, ACK/kết quả/retry/reconnect và nơi lưu lệnh nếu cần còn phải thiết kế riêng; chưa có bảng/cột/RPC/migration mới. Không cấm trước một phương án lưu lệnh Supabase tương lai, nhưng không vẽ nó như dữ liệu đang tồn tại hoặc suy ra durable recovery cho phân bổ RAM. Không `service_role` trên ESP32.
+
+Trả thẻ dựa chuyển ổn định vắng→có ở khe của thẻ đã cấp, ngoài chu kỳ servo, không cần bấm nút; có sẵn lúc boot không phải trả. Chủ thể ghi nhận và tuyến ACK logic trả còn chờ hợp đồng Supabase, không khẳng định ACK Java RAM hay cloud commit đã hiện thực. Chi tiết vật lý ở [06](06_Dock_The_Rung.md), giao tiếp ở [07 §12.3](07_Giao_Tiep_He_Thong.md#123-dock-qua-supabase--thiết-kế-duyệt-16112026).
+
+### Dữ liệu thanh toán Java–ESP32 đã hiện thực 04/11
+
+- Java giữ phương thức `TIEN_MAT` hoặc `CHUYEN_KHOAN`, session/boot/tài khoản/mốc mở phiên, snapshot/tổng bill, `ma_xac_nhan` và ID giao dịch đã xét/dành riêng/đã dùng trong RAM. **Baseline ID thuộc ESP32**, không được gửi trong WAIT_READY; Java kiểm tra định danh phiên/tài khoản và chống trùng trên event firmware đã phân loại. Đây là trạng thái client, **không có migration lưu phương thức hay ID SePay**. Nguồn điều phối ở [PaymentCoordinator.java](../MayPos/java-pos/src/main/java/vn/pos/ui/PaymentCoordinator.java); mapping còn lại ở [README](README.md).
+- Tiền mặt xác nhận thủ công; chuyển khoản tự gọi cùng RPC sau một giao dịch tiền vào đúng tài khoản/phiên, ID số > baseline và >= tổng. Không cộng dồn/dùng dư/tự hoàn. Hai phương thức chỉ tạo bill/chi tiết/tiến trình bếp khi RPC thành công; không bill chờ tiền cloud.
+- Một giao dịch dành riêng cho một UUID/snapshot **trước RPC**; pending/unknown giữ liên kết, retry cùng danh tính. Không dùng giao dịch đó cho bill khác hoặc chuyển sang tiền mặt khi chưa rõ; ACK COMMITTED có đối chiếu/gửi lại sau commit, không tạo thanh toán thứ hai.
+- Dấu chống dùng lại là tài khoản + ID giao dịch SePay v1 dạng chuỗi chữ số, **so/sắp theo giá trị số**, không UUID v2, số tiền hay ngày giờ. `account_number` là chuỗi chữ số giữ số 0 đầu, không UUID/ID nội bộ tài khoản. Tiền `.00` parse exact thành VND nguyên; bank date giờ Việt Nam → UTC chỉ audit, không bank-date >= opened_at gate. Không lưu/kiểm chứng nội dung hoặc danh tính người gửi.
+- Baseline latest1 xác minh account/history, empty → API_ACCOUNT_UNVERIFIED. Đọc bù since_id inclusive/limit64, baseline phiên cố định, fail-closed khi saturation/body/event tràn. ID mới không chứng minh tiền vừa chuyển: người dùng chấp nhận cả tiền người khác và khoản ngân hàng cũ mới đồng bộ thành ID sau baseline có thể ghép nhầm.
+- ESP32 NVS lưu Wi-Fi/Bearer User API token/account_number và mốc audio; baseline/phiên/dedup/event chờ ACK của ESP32 chỉ RAM, snapshot bill/UUID chỉ ở RAM Java. Không cơ sở dữ liệu giao dịch thứ hai. Mốc audio không phải RPC receipt hoặc bảo đảm âm thanh exactly-once sau mất điện.
+- RAM tải API/MP3 hữu hạn và tái sử dụng, không lịch sử ngân hàng bền/LittleFS. TLS API và tải/phát MP3 tuần tự dưới mutex, UART/event không đợi playback; giới hạn scratch/JSON/MP3 theo [kiến trúc](04_Kien_Truc_He_Thong.md#52-uarttft-loa-tích-hợp-đã-có-mã-và-dock-tiếp-tục-hoãn)/08.
+- Không lưu transaction SePay, token, Wi-Fi, log thiết bị hoặc queue phần cứng vào năm bảng Supabase; không thêm bảng/cột/RPC. Android không nhận token hoặc dữ liệu ngân hàng.
+- Restart mất bằng chứng session thì chặn auto, không lấy bản ghi mới nhất tự rematch; kiểm tra thủ công trước baseline mới. Không durable dedup/khôi phục tự động qua restart. Lưu phương thức/đối soát lịch sử nếu cần về sau phải có đặc tả schema riêng, không ngầm coi đã có.
 
 Nguồn cơ chế: [Securing your API](https://supabase.com/docs/guides/api/securing-your-api), [Realtime](https://supabase.com/docs/guides/realtime/subscribing-to-database-changes). Không suy ra benchmark hoặc nghiệm thu UI từ schema/nguồn này.
