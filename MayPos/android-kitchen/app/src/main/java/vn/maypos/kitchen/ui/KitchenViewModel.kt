@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +43,8 @@ data class KitchenUiState(
     val boardRevision: Long = 0,
     val sessionGeneration: Long = 0,
     val foreground: Boolean = false,
+    val notifications: List<KitchenNotice> = emptyList(),
+    val notificationCue: Long = 0,
 )
 
 /** All board coordination runs on the main dispatcher; network work suspends in the repository. */
@@ -69,6 +72,10 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
     private val endedCodes = mutableSetOf<String>()
     private val localMutation = mutableMapOf<String, Long>()
     private var mutationClock = 0L
+    private var notifications = KitchenNotificationTracker()
+    private var lastNotificationCue = 0L
+    private var pendingNotificationCue = false
+    private var outageJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -90,7 +97,19 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
                         connection = connection,
                         realtimeError = if (connection == LiveConnection.CONNECTED) null else mutableState.value.realtimeError,
                     )
+                    if (visible) {
+                        if (connection == LiveConnection.CONNECTED) {
+                            outageJob?.cancel()
+                            outageJob = null
+                            notifications.resolve("live")
+                            publishNotifications()
+                        } else {
+                            if (previous == LiveConnection.CONNECTED) notifications.resumeOrReconnect()
+                            watchLiveOutage()
+                        }
+                    }
                     if (connection == LiveConnection.CONNECTED && previous != connection && visible) {
+                        notifications.resumeOrReconnect()
                         requestRefresh(retryReceives = true)
                     }
                 }
@@ -160,6 +179,40 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
         if (visible && mutableState.value.authenticated) requestRefresh(retryReceives = true)
     }
 
+    fun dismissNotification(id: Long) {
+        notifications.dismiss(id)
+        publishNotifications()
+    }
+
+    /** Claimed by the STARTED Activity, never replayed after rotation/backgrounding. */
+    fun consumeNotificationCue(): Boolean {
+        if (!visible || !pendingNotificationCue) return false
+        pendingNotificationCue = false
+        return true
+    }
+
+    private fun publishNotifications() {
+        val newCue = notifications.cue != lastNotificationCue
+        lastNotificationCue = notifications.cue
+        if (newCue && visible) pendingNotificationCue = true
+        mutableState.value = mutableState.value.copy(
+            notifications = notifications.notices,
+            notificationCue = mutableState.value.notificationCue + if (newCue && visible) 1 else 0,
+        )
+    }
+
+    private fun watchLiveOutage() {
+        val scope = foregroundScope ?: return
+        if (outageJob != null) return
+        outageJob = scope.launch {
+            delay(10_000)
+            if (visible && mutableState.value.authenticated && mutableState.value.connection != LiveConnection.CONNECTED) {
+                notifications.incident("live", "Cập nhật trực tiếp gián đoạn hơn 10 giây. HTTP có thể vẫn hoạt động; dùng Làm mới để kiểm tra đơn.")
+                publishNotifications()
+            }
+        }
+    }
+
     /** Called only after Compose has committed the complete snapshot and yielded a frame. */
     fun onBoardReady(orderCodes: List<String>, revision: Long) {
         val current = mutableState.value
@@ -185,6 +238,9 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
 
     private fun activateSession() {
         if (mutableState.value.authenticated || loggingOut) return
+        notifications = KitchenNotificationTracker()
+        lastNotificationCue = 0L
+        pendingNotificationCue = false
         generation++
         mutableState.value = KitchenUiState(
             email = repository.config.kitchenEmail,
@@ -206,11 +262,18 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
         localMutation.clear()
         failedOperations.clear()
         mutationClock = 0L
+        notifications = KitchenNotificationTracker()
+        lastNotificationCue = 0L
+        pendingNotificationCue = false
         mutableState.value = KitchenUiState(
             email = repository.config.kitchenEmail,
             sessionGeneration = generation,
             loginError = loginError,
         )
+        if (loginError != null && visible) {
+            notifications.incident("auth", loginError)
+            publishNotifications()
+        }
     }
 
     private fun beginForeground() {
@@ -221,11 +284,16 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
         attemptedReceive.clear()
         retryReceivesQueued = true
         mutableState.value = mutableState.value.copy(foreground = true)
+        notifications.resumeOrReconnect()
+        if (mutableState.value.connection != LiveConnection.CONNECTED) watchLiveOutage()
     }
 
     private fun endForeground() {
         foregroundGeneration++
         foregroundHasSnapshot = false
+        pendingNotificationCue = false
+        outageJob?.cancel()
+        outageJob = null
         foregroundScope?.cancel()
         foregroundScope = null
         refreshJob = null
@@ -298,6 +366,9 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
                             lastSyncedAt = Instant.now(),
                             boardRevision = mutableState.value.boardRevision + 1,
                         )
+                        notifications.snapshot(mutableState.value.orders)
+                        notifications.resolve("api")
+                        publishNotifications()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -307,6 +378,8 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
                             refreshing = false,
                             apiError = friendly(error, "Không đọc được đơn. Dữ liệu đang hiển thị có thể chưa mới; hãy Làm mới."),
                         )
+                        notifications.incident("api", mutableState.value.apiError!!)
+                        publishNotifications()
                     }
                 } while (refreshQueued && isCurrent(session, foreground))
             } finally {
@@ -387,6 +460,13 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
                         else "Chưa xác nhận làm xong. Làm mới để kiểm tra trước khi thử lại.",
                     )),
                 )
+                val action = if (operation == OrderOperation.RECEIVE) "nhận đơn" else "làm xong"
+                notifications.incident(
+                    "operation:$operation:$orderCode",
+                    "$orderCode: Chưa xác nhận được kết quả $action. Không kết luận thao tác thất bại; Làm mới để kiểm tra. ${mutableState.value.orderErrors[orderCode].orEmpty()}",
+                    orderCode,
+                )
+                publishNotifications()
                 // A lost HTTP response is not proof of failure; read the committed progress back.
                 requestRefresh()
             } finally {
@@ -424,8 +504,14 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
                 null -> false
             }
         }
+        knownOrders.keys.forEach { code ->
+            val order = byCode[code]
+            if (order == null || order.receivedAt != null) notifications.resolve("operation:${OrderOperation.RECEIVE}:$code")
+            if (order == null || order.doneAt != null) notifications.resolve("operation:${OrderOperation.DONE}:$code")
+        }
         failedOperations.keys.retainAll(unresolvedErrors.keys)
         mutableState.value = mutableState.value.copy(orders = active, orderErrors = unresolvedErrors)
+        publishNotifications()
     }
 
     private fun isCurrent(session: Long, foreground: Long): Boolean =

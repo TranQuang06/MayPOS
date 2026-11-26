@@ -34,6 +34,29 @@ Cập nhật tài liệu 11/11/2026: chu kỳ xác nhận tiền thủ công cũ
 
 Đây là mô tả giai đoạn, không tạo enum/cột/RPC mới; tên giá trị chính xác theo [migration](../MayPos/supabase/migrations/202610150001_menu_orders_kitchen.sql). Nháp hủy không phải trạng thái bill hủy cloud; không có giai đoạn đã gọi khách ở luồng hiện tại.
 
+### Thông báo Java POS và Android bếp — phạm vi chốt 26/11/2026
+
+- Android chỉ thông báo khi Activity đang hiển thị (STARTED); không service nền,
+  push hoặc tự nhận đơn khi app xuống nền. Đơn mới đã đọc đủ dữ liệu được báo
+  nổi, chuông và rung; không đợi RPC tự nhận thành công mới báo.
+- Java khi process còn chạy, kể cả thu nhỏ/chuyển cửa sổ: báo bếp đã nhận,
+  bếp xong/chờ giao và trả thẻ đã được backend xác nhận; chuông một lần mỗi
+  sự kiện, không nhắc định kỳ hoặc tự chuyển màn hình/giành focus.
+- Thanh toán chỉ báo thành công sau receipt RPC. Khoản thiếu/dư và kết quả
+  pending/unknown/mất phiên cần phản hồi rõ, không suy thành công từ tiếng loa,
+  không thu lại hoặc bỏ UUID/snapshot/giao dịch để thoát cảnh báo.
+- Cảnh báo nhận/xong chưa rõ, lỗi đọc dữ liệu/đăng nhập, mất cập nhật trực tiếp
+  kéo dài và lỗi thiết bị/lệnh dock theo phạm vi bị ảnh hưởng; không báo lặp
+  theo mỗi poll/retry hoặc khóa thẻ1 vì thẻ2 vắng. REST và Realtime tách riêng.
+- Chống lặp theo định danh đơn/mốc nghiệp vụ, giao dịch và UUID lệnh trong
+  phiên RAM. Snapshot đầu báo gộp việc còn chờ, không gọi từng đơn cũ là mới;
+  nối lại chỉ báo các việc chưa báo còn cần xử lý. Không hứa chống lặp qua
+  restart hoặc phát lại đầy đủ sự kiện xảy ra khi ứng dụng không theo dõi.
+- Thông báo không thay quyền/transition/RPC; bếp xong không tự Gọi thẻ, trả
+  thẻ không tự hoàn tất, CAP DONE không chứng minh khách đã lấy. Không thêm
+  deadline chờ lấy thẻ hoặc ngưỡng nhắc quá hạn cho bếp/giao món/trả thẻ.
+
+
 ### Bằng chứng người dùng/ảnh
 
 Ảnh lịch sử trước chu kỳ/sửa lỗi: `DH20261015-0002`, 05:00 15/10/2026, 7 × Mì tôm/70.000đ, không ghi chú; Java chờ bếp nhận, nhận/xong chưa có, Hoàn tất khóa, sidebar Realtime lỗi. HTTP401 Bearer upgrade sau đó đã sửa và hosted authenticated join/snapshot signal PASS. Chu kỳ mới do người dùng xác nhận đã tới Java “Đã giao món, hoàn tất”; không cung cấp order ID nên không gán vào ảnh cũ. Còn reconnect/offline/rotation/retry trùng và Android gỡ đơn kết thúc cần quan sát riêng.

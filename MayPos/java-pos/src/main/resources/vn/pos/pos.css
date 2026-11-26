@@ -204,3 +204,7 @@
 .dialog-pane .button:default:hover { -fx-background-color: #076C61; }
 .tooltip { -fx-background-color: #182C35; -fx-text-fill: #FFFFFF; -fx-font-size: 13px; -fx-padding: 8 12; -fx-background-radius: 6; }
 .separator .line { -fx-border-color: #D7E1E5; -fx-border-width: 1 0 0 0; }
+
+.notification-panel { -fx-background-color: #FFFFFF; -fx-border-color: #BCCBD0; -fx-border-width: 0 0 1 0; }
+.notification-row { -fx-background-color: #E8F4F1; -fx-background-radius: 6; }
+.notification-warning { -fx-background-color: #FFF1D6; -fx-background-radius: 6; -fx-border-color: #9A6200; -fx-border-radius: 6; }

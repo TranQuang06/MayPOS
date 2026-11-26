@@ -104,6 +104,7 @@ fun KitchenApp(viewModel: KitchenViewModel) {
             onLogout = viewModel::logout,
             onDone = viewModel::markDone,
             onBoardReady = viewModel::onBoardReady,
+            onDismissNotification = viewModel::dismissNotification,
         )
     }
 }
@@ -117,13 +118,26 @@ internal fun KitchenScreen(
     onLogout: () -> Unit,
     onDone: (String) -> Unit,
     onBoardReady: (List<String>, Long) -> Unit,
+    onDismissNotification: (Long) -> Unit,
 ) {
+    var targetCode by remember(state.sessionGeneration) { mutableStateOf<String?>(null) }
+    var targetRevision by remember(state.sessionGeneration) { mutableStateOf(0L) }
     Surface(Modifier.fillMaxSize(), color = KitchenColors.Background) {
-        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
-            if (state.authenticated) {
-                KitchenBoard(state, onRefresh, onLogout, onDone, onBoardReady)
-            } else {
-                LoginScreen(state, onLogin)
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+            if (state.foreground || !state.authenticated) {
+                KitchenNotificationHost(
+                    state.notifications,
+                    state.orders.mapTo(mutableSetOf()) { it.code },
+                    onOpen = { targetCode = it; targetRevision++ },
+                    onDismiss = onDismissNotification,
+                )
+            }
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                if (state.authenticated) {
+                    KitchenBoard(state, onRefresh, onLogout, onDone, onBoardReady, targetCode, targetRevision)
+                } else {
+                    LoginScreen(state, onLogin)
+                }
             }
         }
     }
@@ -226,6 +240,8 @@ private fun KitchenBoard(
     onLogout: () -> Unit,
     onDone: (String) -> Unit,
     onBoardReady: (List<String>, Long) -> Unit,
+    targetCode: String?,
+    targetRevision: Long,
 ) {
     val (preparing, ready) = remember(state.orders) { state.orders.partition { it.doneAt == null } }
     val preparingScroll = rememberLazyGridState()
@@ -245,6 +261,20 @@ private fun KitchenBoard(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp && LocalDensity.current.fontScale <= 1.3f
+        LaunchedEffect(targetRevision) {
+            if (targetRevision == 0L || !state.foreground || confirmingOrder != null || confirmingLogout) return@LaunchedEffect
+            val preparingIndex = preparing.indexOfFirst { it.code == targetCode }
+            val readyIndex = ready.indexOfFirst { it.code == targetCode }
+            if (preparingIndex >= 0) {
+                selectedTab = 0
+                withFrameNanos { }
+                preparingScroll.scrollToItem(preparingIndex)
+            } else if (readyIndex >= 0) {
+                selectedTab = 1
+                withFrameNanos { }
+                readyScroll.scrollToItem(readyIndex)
+            }
+        }
         Column(Modifier.fillMaxSize()) {
             BoardHeader(state, wide, onRefresh) { confirmingLogout = true }
             if (state.refreshing) {

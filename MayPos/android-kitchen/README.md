@@ -58,6 +58,50 @@ không vùng cuộn lồng trong card hoặc cắt nội dung. Màn hình giữ 
 
 SDK supabase-kt **3.1.4 cộng đồng**, Auth/Postgrest/Realtime; Ktor3.1.2/OkHttp. Lifecycle socket guard nội bộ giới hạn theo phiên bản SDK để chặn reconnect ngoài vòng đời; SDK vẫn xử lý Phoenix/Postgres/heartbeat, không có protocol engine thứ hai. Khi nâng SDK phải kiểm chứng lại foreground/background/reconnect.
 
+### Thông báo trong app (chỉ foreground)
+
+- Một vùng **Thông báo** không modal nằm trên board/đăng nhập, dùng chung cho hai
+  tab/làn. **Xem đơn** mở đúng tab và cuộn tới phiếu nếu đơn còn trên board; **Ẩn**
+  chỉ đóng thông báo, không đổi trạng thái đơn. Không tự mở dialog hoặc giành focus.
+- Đơn hợp lệ mới được báo ngay sau snapshot có thẩm quyền, **không chờ RPC tự nhận**.
+  Lần đọc thành công đầu tiên gom các đơn chưa làm xong thành một thông báo tồn;
+  mở lại/reconnect gom phần việc chưa từng báo, không phát lại toàn bộ đơn cũ.
+  UPDATE do app tự nhận, Làm mới và snapshot lặp không tạo thông báo đơn mới.
+- Mỗi đợt thông báo mới phát âm ngắn một lần và rung ngắn khi Activity **STARTED**;
+  âm lượng/chế độ im lặng và phần cứng có thể chặn âm/rung. Không xin quyền thông
+  báo hệ thống; chỉ dùng quyền thường `VIBRATE`. Không push, service nền, âm lặp
+  hoặc nhắc định kỳ. Về nền hủy cue đang chờ, dừng âm/rung và tác vụ foreground;
+  không xếp hàng âm cũ để phát khi quay lại.
+- Cảnh báo kết quả nhận/xong **chưa xác nhận** theo từng thao tác/đơn; timeout
+  không có nghĩa server thất bại. Lỗi đọc HTTP/API riêng với mất Realtime kéo dài
+  khoảng 10 giây; Realtime mất không suy ra HTTP hỏng. Phiên thực sự hết mới báo
+  cần đăng nhập. Lỗi quan trọng giữ tới khi giải quyết hoặc người dùng Ẩn; cùng
+  sự cố chưa phục hồi không báo/rung lặp, kể cả sau khi Ẩn.
+- Danh tính sự kiện/đơn đã báo **chỉ ở RAM trong phiên đăng nhập**; không durable
+  dedup, không SharedPreferences/Room/file. Đăng xuất/process death xóa lịch sử.
+  Các thông báo không thay đổi luật ready-frame, nhận tự động hoặc Làm xong.
+
+Regression tracker chạy cục bộ, không Auth/RPC hosted:
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest --tests vn.maypos.kitchen.ui.KitchenNotificationTrackerTest
+```
+
+Kiểm chứng local 26/11/2026: tracker **10 tests PASS**, `assembleDebug` thành công.
+Đã mở `KitchenScreen` thật trên emulator Pixel_5 bằng Activity fixture không
+repository/Auth/network: hai thông báo thường/lỗi hiển thị rõ; Xem đơn mở đúng
+FIX-02 ở Chờ giao; Ẩn lỗi giữ thông báo còn lại. Đã dọn Activity/manifest tạm,
+build/cài lại APK sản phẩm và mở MainActivity tới đăng nhập. Chưa kiểm chứng
+âm/rung trên điện thoại thật hoặc lỗi mạng/phiên thật; fixture không là hosted
+E2E hoặc bằng chứng tự nhận/làm xong mới.
+
+
+Smoke runtime cần kiểm tra trên thiết bị: đăng nhập/đọc tồn; thêm đơn mới khi đang
+ở tab Chờ giao; Xem đơn/Ẩn; snapshot tự nhận không báo lặp; Home/mở lại không phát
+lại âm; mất Realtime hơn 10 giây so với lỗi HTTP; timeout nhận/xong được giải quyết
+bằng snapshot; đăng xuất/đăng nhập; rotation và thiết bị không có bộ rung.
+
+
 ## Nghiệm thu dữ liệu thật
 
 Đăng nhập bếp sẽ tự xác nhận **mọi đơn đang chờ** mà API trả về. Quyền smoke trước đây cho trợ lý nhận các đơn/làm xong một đơn, không tự POS complete, là giới hạn của lượt thao tác đó; không tự chạy lại hoặc xóa đơn người dùng.

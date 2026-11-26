@@ -53,6 +53,8 @@ public final class PaymentCoordinator {
     private String deviceBoot, sessionBoot, sessionId, accountNumber, openCommand, closeCommand, syncCommand, committedSession, committedBoot;
     private Instant openedAt;
     private long frozenTotal, lastAmount;
+    private boolean notificationAttention, notificationRpcUnknown;
+    private String lastTransactionIdentity;
     private boolean available, wifi, apiReady, audioReady, receivedMoney, synchronizedSession, rpcPending, orphaned, needsSync, remoteBusy;
     private String closeReason, detail = "Chọn phương thức thanh toán.";
     private boolean invalidAccountNumber;
@@ -77,6 +79,13 @@ public final class PaymentCoordinator {
     public boolean canRetryPayment() { return state == State.UNKNOWN && !rpcPending && (method == Method.TIEN_MAT || reserved != null); }
     public boolean canOpenWait() { return cart.isEditable() && !cart.isEmpty() && available && wifi && apiReady && !orphaned && !remoteBusy && deviceBoot != null; }
     public boolean canConfigure() { return !isActive() && !orphaned && !remoteBusy; }
+    /** Read-only notification facts; identifiers never appear in alert text. */
+    public record NotificationStatus(String transaction, boolean received, boolean available, boolean wifi,
+                                     boolean apiReady, boolean attention) { }
+    public NotificationStatus notificationStatus() {
+        return new NotificationStatus(lastTransactionIdentity, receivedMoney, available, wifi, apiReady,
+                orphaned || notificationAttention || notificationRpcUnknown || state == State.UNKNOWN || state == State.LOST);
+    }
     public String deviceStatus() {
         return "Loa: " + (available ? "UART đã phản hồi" : "UART chưa sẵn sàng")
                 + " · Wi-Fi " + (wifi ? "có" : "không") + " · API " + (apiReady ? "sẵn sàng" : "chưa sẵn sàng")
@@ -97,6 +106,7 @@ public final class PaymentCoordinator {
         if (frozenTotal <= 0) throw new IllegalStateException("Bill chuyển khoản phải có tổng dương.");
         cart.beginPayment(); sessionId = UUID.randomUUID().toString(); sessionBoot = deviceBoot;
         openedAt = null; accountNumber = null; receivedMoney = false; lastAmount = 0; reserved = null; reservedFrame = null;
+        notificationAttention = false; lastTransactionIdentity = null;
         synchronizedSession = false; needsSync = false; openCommand = null; closeCommand = null; syncCommand = null; recoveryFrames.clear();
         state = State.OPENING; speaker.setSessionActive(true);
         detail = "Đang lấy baseline và đồng hồ tin cậy. Chưa yêu cầu khách chuyển tiền.";
@@ -136,6 +146,7 @@ public final class PaymentCoordinator {
         if (blocksLeaving()) throw new IllegalStateException("Phiên/tiền đã nhận đang khóa.");
         cart.newOrder(); state = State.DRAFT; sessionId = null; sessionBoot = null; openedAt = null;
         reserved = null; reservedFrame = null; receivedMoney = false; lastAmount = 0; frozenTotal = 0;
+        notificationAttention = false; notificationRpcUnknown = false; lastTransactionIdentity = null;
         detail = "Đã mở đơn nháp mới."; changed.run();
     }
     public void onSpeaker(SpeakerService.Event event) {
@@ -147,6 +158,7 @@ public final class PaymentCoordinator {
                 detail = isActive() ? "UART gián đoạn: giữ khóa bill; reconnect phải đối chiếu cùng boot/phiên." : link.detail();
             }
         } else if (event instanceof SpeakerService.Fault) {
+            if (isActive()) notificationAttention = true;
             if (isActive() && state != State.LOST) {
                 synchronizedSession = false; needsSync = true;
                 speaker.forget(syncCommand); syncCommand = null; recoveryFrames.clear();
@@ -154,6 +166,7 @@ public final class PaymentCoordinator {
             }
             detail = "UART mất đồng bộ; chưa tự thanh toán cho tới khi đối chiếu xong.";
         } else if (event instanceof SpeakerService.Timeout timeout) {
+            if (isActive()) notificationAttention = true;
             if (Objects.equals(timeout.messageId(), syncCommand)) { syncCommand = null; recoveryFrames.clear(); synchronizedSession = false; }
             detail = "Lệnh loa chưa có kết quả rõ. Giữ phiên; dùng Đối chiếu phiên (không mở phiên mới).";
         } else if (event instanceof SpeakerService.Frame frame) {
@@ -195,9 +208,11 @@ public final class PaymentCoordinator {
         }
         if (Objects.equals(reply, syncCommand) && syncCommand != null && (type.equals("RESULT") || type.equals("ERROR"))) {
             if (type.equals("RESULT") && frame.path("ok").asBoolean(false) && !frame.path("code").asText().equals("PENDING")) {
+                if (state != State.CLOSING) notificationAttention = false;
                 syncCommand = null; synchronizedSession = true; needsSync = false; drainRecovery();
                 if (isActive() && state != State.LOST) detail = waitingDetail();
             } else if (type.equals("ERROR") || !frame.path("ok").asBoolean(false)) {
+                notificationAttention = true;
                 syncCommand = null; recoveryFrames.clear(); synchronizedSession = false;
                 detail = "Đọc bù chưa thành công. Giữ bill; cần đối chiếu lại cùng phiên.";
             }
@@ -206,6 +221,7 @@ public final class PaymentCoordinator {
         if ((type.equals("ERROR") || (type.equals("RESULT") && !frame.path("ok").asBoolean(false)))
                 && (Objects.equals(reply, openCommand) || Objects.equals(reply, closeCommand))) {
             detail = "Loa chưa hoàn tất mở/đóng phiên. Giữ snapshot; đối chiếu cùng phiên, không hủy cục bộ.";
+            if (isActive()) notificationAttention = true;
         }
     }
     private void status(ObjectNode frame, String boot) {
@@ -264,6 +280,7 @@ public final class PaymentCoordinator {
         if (state == State.OPENING) state = State.WAITING;
         if (needsSync && syncCommand == null) beginSync();
         else if (syncCommand == null) synchronizedSession = true;
+        if (synchronizedSession && state != State.CLOSING) notificationAttention = false;
         detail = waitingDetail(); drainRecovery();
     }
     private void beginSync() {
@@ -316,6 +333,7 @@ public final class PaymentCoordinator {
                 || !Objects.equals(transaction.session, sessionId) || !Objects.equals(transaction.account, accountNumber)
                 || reserved != null) { ack(frame, item.result); return; }
         receivedMoney = true; lastAmount = transaction.amount;
+        lastTransactionIdentity = key;
         if (transaction.amount < frozenTotal) {
             item.result = "INSUFFICIENT"; state = State.INSUFFICIENT;
             detail = "Đã nhận " + transaction.amount + " đ nhưng chưa đủ. Không cộng dồn; vẫn cần một giao dịch đủ toàn bộ bill. Không hủy/đổi tiền mặt.";
@@ -351,6 +369,7 @@ public final class PaymentCoordinator {
         }
         if (receivedMoney || reserved != null) { lose("Kết quả đóng mâu thuẫn với tiền đã nhận. Giữ snapshot, kiểm tra thủ công."); return; }
         cart.releaseUnpaidWait(); state = State.DRAFT;
+        notificationAttention = false;
         sessionId = null; sessionBoot = null; openedAt = null; accountNumber = null; synchronizedSession = false;
         speaker.forget(openCommand); speaker.forget(closeCommand); speaker.forget(syncCommand);
         openCommand = null; closeCommand = null; syncCommand = null;
@@ -376,6 +395,7 @@ public final class PaymentCoordinator {
                         || !frozen.note().equals(result.note()) || cart.total().compareTo(result.total()) != 0)
                     throw new IllegalArgumentException();
                 cart.paymentSucceeded(result); state = State.PAID;
+                notificationAttention = false; notificationRpcUnknown = false;
                 if (reserved != null) {
                     committedSession = sessionId; committedBoot = sessionBoot; committedFrame = reservedFrame;
                     remoteBusy = true; reserved.result = "COMMITTED"; ack(committedFrame, "COMMITTED");
@@ -395,6 +415,7 @@ public final class PaymentCoordinator {
     private void failRpc(boolean outcomeUnknown) {
         // Even an explicit RPC rejection cannot release money already received from the bank.
         boolean bank = method == Method.CHUYEN_KHOAN;
+        notificationRpcUnknown |= bank || outcomeUnknown;
         cart.paymentFailed(bank || outcomeUnknown);
         state = cart.state() == Cart.State.UNKNOWN ? State.UNKNOWN : State.DRAFT;
         detail = state == State.UNKNOWN

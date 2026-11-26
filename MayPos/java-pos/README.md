@@ -237,3 +237,54 @@ người dùng xác nhận. Harness tạm đã dọn, không có chế độ dem
 [đơn phục vụ](../doc/images/java-pos-ui/orders-fullscreen.png),
 [lịch sử](../doc/images/java-pos-ui/history-fullscreen.png) và
 [quản trị](../doc/images/java-pos-ui/admin-menu-fullscreen.png) dùng dữ liệu cục bộ.
+
+## Thông báo tại quầy (trong tiến trình Java)
+
+- Panel **Thông báo** nằm trên workspace, giữ qua Bán hàng/Đơn phục vụ/Lịch sử/Quản trị.
+  Banner ưu tiên cảnh báo chưa giải quyết; mở panel để xem, mở đơn hoặc **Bỏ qua**.
+  Không giành focus, không mở modal tự động. Click chỉ xem đơn/phục vụ; bill đang
+  khóa vẫn chặn điều hướng, không gửi lệnh dock hoặc tự xác nhận tiền/giao món.
+- Bếp nhận, bếp xong/chờ giao và trả thẻ đã được backend xác nhận báo một lần theo
+  ID đơn/CAP trong phiên Java. Snapshot đầu chỉ tóm tắt backlog; sau gián đoạn
+  tóm tắt công việc chưa thấy, không phát lại từng mốc cũ. Poll/Realtime chỉ kích
+  hoạt đọc snapshot, không phải định danh thông báo. Không nhắc định kỳ.
+- RPC thanh toán thành công chỉ phản hồi hình ảnh, không đọc lại tiền/phát thêm
+  âm báo. Khoản thiếu/dư cảnh báo theo giao dịch (không theo số tiền/message UART).
+  UNKNOWN/LOST/fail-closed/đóng phiên chưa rõ giữ cảnh báo qua retry cho tới khi
+  kết quả an toàn hoặc người dùng bỏ qua; không nới bất kỳ khóa thanh toán nào.
+- Snapshot lỗi và Realtime mất là hai sự cố riêng; live mất khoảng 10 giây mới
+  cảnh báo, lỗi lặp trong cùng sự cố gộp lại. Có cảnh báo hết phiên đăng nhập,
+  lệnh dock FAILED/UNKNOWN/EXPIRED/cần kiểm tra; stale/RF/thiết bị chỉ cảnh báo khi
+  ảnh hưởng thẻ đang phục vụ, không báo chỉ vì thiếu thẻ 2. Loa/Wi-Fi/API gián đoạn
+  trong phiên chờ giữ bill và cảnh báo; không tự mở/đóng/cấp/gọi/dừng.
+- Java còn chạy kể cả thu nhỏ/mất focus: dùng SystemTray nếu OS hỗ trợ, click
+  desktop mở cửa sổ rồi đi qua cùng gate điều hướng. Desktop notification và âm
+  báo do OS quyết định (có thể bị tắt/DND); không chồng beep với âm desktop.
+  Khi không có tray, vẫn beep hệ thống và giữ feed/banner/nhãn tiêu đề cho lúc
+  quay lại, không tự bật cửa sổ. Đóng ứng dụng gỡ tray. Không bảo đảm âm thanh/
+  desktop trên mọi Windows/JRE, không thông báo khi tiến trình đã đóng.
+- Feed/dedup chỉ ở RAM cho phiên Java, không lưu bền; lịch sử thường giới hạn
+  60 mục, cảnh báo chưa giải quyết không tự bị loại. Không đưa token, tài khoản
+  ngân hàng, SSID, payload hoặc nội dung lỗi thô vào thông báo.
+
+Hồi quy hẹp, không COM/hosted/tiền thật:
+
+```powershell
+mvn --batch-mode "-Dtest=NotificationStateTest,PaymentCoordinatorTest,DockCoordinatorTest" package
+```
+
+Smoke UI: dùng `FxNotifications`/`NotificationState` từ harness tạm package
+`vn.pos.ui`, không khởi tạo `PosWindow`/discovery/client. Kiểm tra snapshot đầu/
+replay, nhận/xong/trả thẻ, lỗi còn hiển thị tới resolve/Bỏ qua, click trong lúc
+bill khóa, minimize/unfocused và tray/fallback, đóng cửa sổ gỡ tray. Không lấy
+test RAM hoặc smoke fixture làm proof thiết bị/RF/SePay/hosted thực.
+
+Kiểm chứng local 26/11/2026: Maven package **BUILD SUCCESS**, 63 tests PASS
+(10 notification, 17 payment, 36 dock). JavaFX production notifier với fixture
+đã qua nhận/xong/trả/lỗi, snapshot lặp, mở đúng đơn, giữ bill khóa và Bỏ qua
+không phát lại lỗi chưa phục hồi. Đã quan sát feed/banner và thông báo Windows
+“Bếp đã xong đơn fixture · chờ giao món” khi cửa sổ thu nhỏ, không tự bật cửa sổ;
+sự kiện vẫn nằm trong feed sau mở lại. Harness tạm đã dọn và đóng bình thường.
+Harness compile đầu tiên dùng nhầm `Scene.lookupAll`; đã sửa sang root lookup
+trước lượt smoke PASS. Chưa kiểm chứng tiếng chuông thực, policy DND/no-tray,
+hoặc tích hợp hai app/thiết bị/hosted bằng giao dịch thật trong lượt này.

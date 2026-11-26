@@ -62,6 +62,9 @@ public final class PosWindow implements AutoCloseable {
     private Label serialStatus;
     private final SpeakerService speaker;
     private final PaymentCoordinator payments;
+    private final FxNotifications notifications;
+    private final PauseTransition liveOutage = new PauseTransition(Duration.seconds(10));
+    private boolean liveDisconnected = true;
     private Label speakerStatus;
     private Label speakerConfigStatus;
     private Dialog<Void> speakerDialog;
@@ -135,6 +138,11 @@ public final class PosWindow implements AutoCloseable {
         this.stage = Objects.requireNonNull(stage);
         this.config = Objects.requireNonNull(config);
         client = new SupabaseClient(config);
+        notifications = new FxNotifications(stage, this::openNotification);
+        liveOutage.setOnFinished(event -> {
+            if (!closed && shell != null && liveDisconnected) notifications.state().condition("realtime", true,
+                    "Cập nhật trực tiếp gián đoạn. Snapshot vẫn độc lập; dùng Làm mới để kiểm tra đơn.", null);
+        });
         discovery = backend == null ? new UartDiscovery(update -> Platform.runLater(this::devicesChanged))
                 : new UartDiscovery(backend, update -> Platform.runLater(this::devicesChanged));
         serial = new SerialDisplay(discovery, update -> Platform.runLater(this::devicesChanged));
@@ -244,6 +252,8 @@ public final class PosWindow implements AutoCloseable {
 
     private void buildWorkspace() {
         shell = new BorderPane();
+        notifications.state().condition("auth", false, "", null);
+        liveDisconnected = true; liveOutage.playFromStart();
         shell.getStyleClass().add("app-shell");
         Label brand = label("MayPos", "nav-brand");
         Button sales = button("Bán hàng", "nav-button", () -> navigate(salesView));
@@ -271,6 +281,7 @@ public final class PosWindow implements AutoCloseable {
         status.textProperty().addListener((obs, old, value) -> showNode(status, value != null && !value.isBlank()));
         workspace = new StackPane(); workspace.setPadding(new Insets(20));
         BorderPane content = new BorderPane(workspace); content.setBottom(status); shell.setCenter(content);
+        content.setTop(notifications.view());
         createSales(); createOrders(); createHistory();
         navigationButtons.clear();
         navigationButtons.put(salesView, sales);
@@ -281,9 +292,9 @@ public final class PosWindow implements AutoCloseable {
         renderCart(); refreshMenu(); refreshOrders();
         long epoch = session;
         client.subscribe(() -> fx(() -> { if (valid(epoch)) liveDebounce.playFromStart(); }),
-                text -> fx(() -> { if (valid(epoch) && liveStatus != null) liveStatus.setText("Trực tiếp: " + text); }))
+                text -> fx(() -> { if (valid(epoch)) liveChanged(text); }))
                 .whenComplete((ignored, failure) -> fx(() -> {
-                    if (valid(epoch) && failure != null) liveStatus.setText("Trực tiếp gián đoạn — dùng Làm mới. " + message(failure));
+                    if (valid(epoch) && failure != null) liveChanged("Trực tiếp gián đoạn — dùng Làm mới.");
                 }));
     }
 
@@ -601,10 +612,50 @@ public final class PosWindow implements AutoCloseable {
         payments.onSpeaker(event);
     }
 
+    private void openNotification(String orderId) {
+        if (closed || shell == null) return;
+        if ("@payment".equals(orderId)) { navigate(salesView); return; }
+        if (payments.blocksLeaving() || cart.state() == Cart.State.PENDING || cart.state() == Cart.State.UNKNOWN) {
+            status.setText("Thông báo được giữ. Xử lý bill đang khóa trước khi mở đơn phục vụ."); return;
+        }
+        navigate(ordersView);
+        OrderDetail detail = dockOrders.stream().filter(o -> o.order().id().equals(orderId)).findFirst().orElse(null);
+        if (detail == null) { refreshOrders(); return; }
+        Dialog<Void> dialog = new Dialog<>(); dialog.initOwner(stage); dialog.setTitle("Đơn " + detail.order().code()); style(dialog);
+        dialog.getDialogPane().setContent(new VBox(12, label("Đơn " + detail.order().code(), "section-title"),
+                linesView(detail.lines()), progressView(detail.progress())));
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE); dialog.show();
+    }
+
+    private void liveChanged(String text) {
+        if (liveStatus != null) liveStatus.setText("Trực tiếp: " + text);
+        boolean connected = text.equals("Cập nhật bếp trực tiếp đã kết nối.");
+        if (connected) {
+            if (liveDisconnected) notifications.state().reconnect();
+            liveDisconnected = false; liveOutage.stop();
+            notifications.state().condition("realtime", false, "", null);
+        } else if (!liveDisconnected) {
+            liveDisconnected = true; liveOutage.playFromStart();
+            notifications.state().reconnect();
+        }
+        checkNotificationAuth();
+    }
+
+    private void checkNotificationAuth() {
+        if (shell != null) notifications.state().condition("auth", !client.isLoggedIn(),
+                "Phiên đăng nhập đã hết hạn. Đăng nhập lại POS; giữ nguyên bill và mã xác nhận.", "@payment");
+    }
+
+    private void paymentNotifications() {
+        notifications.state().payment(cart, payments);
+        checkNotificationAuth();
+    }
+
     private void paymentChanged() {
         if (closed) return;
         if (speakerStatus != null) speakerStatus.setText(speakerDeviceText());
         if (speakerConfigStatus != null) speakerConfigStatus.setText(speakerDeviceText() + "\n" + payments.detail());
+        paymentNotifications();
         if (shell == null || billLines == null) return;
         renderCart();
         if (status != null) status.setText(payments.detail());
@@ -613,6 +664,13 @@ public final class PosWindow implements AutoCloseable {
         }
     }
 
+        if (closed) return;
+        if (shell != null) {
+            notifications.state().dock(dock.cards(), dock.snapshotOnline(), Instant.now());
+            notifications.state().commands(dock.notificationCommands());
+            checkNotificationAuth();
+        }
+        if (dockPanel == null) return;
     private void createOrders() {
         orderStatus = label("", "muted");
         Button refresh = button("Làm mới", "secondary", this::refreshOrders);
@@ -631,8 +689,13 @@ public final class PosWindow implements AutoCloseable {
         client.activeOrders().whenComplete((orders, failure) -> fx(() -> {
             if (!valid(epoch) || request != orderRequest) return;
             ordersLoading = false;
+            notifications.state().condition("snapshot", failure != null,
+                    "Không tải được snapshot đơn. Dữ liệu hiển thị có thể đã cũ; kiểm tra mạng/API rồi Làm mới.", null);
+            if (failure != null) notifications.state().reconnect();
+            checkNotificationAuth();
             if (failure != null) orderStatus.setText("Không tải được đơn. Dữ liệu đang hiển thị có thể đã cũ. " + message(failure));
             else {
+                notifications.state().orders(orders);
                 List<OrderDetail> sorted = orders.stream().sorted(Comparator
                         .comparing((OrderDetail detail) -> !"BEP_DA_XONG".equals(detail.order().status()))
                         .thenComparing(detail -> detail.order().createdAt(), Comparator.nullsLast(Comparator.naturalOrder()))
@@ -816,6 +879,8 @@ public final class PosWindow implements AutoCloseable {
         }
         if ((!cart.isEmpty() || !cart.note().isEmpty()) && cart.isEditable() && !confirm(stage, "Đăng xuất và bỏ nháp?", "Đơn nháp chưa thanh toán sẽ bị bỏ.")) return;
         closeAdmin(); liveDebounce.stop(); client.unsubscribe();
+        liveOutage.stop();
+        notifications.state().resetOrders();
         serial.submit(BillProjection.waiting());
         long epoch = ++session; ++orderRequest; ordersLoading = false; ordersQueued = false;
         shell.setDisable(true);
@@ -848,9 +913,10 @@ public final class PosWindow implements AutoCloseable {
                 if (failure != null) result.setText(message(failure));
                 else {
                     dialog.close(); status.setText("Đã đăng nhập lại. Đơn và mã xác nhận không thay đổi.");
+                    notifications.state().condition("auth", false, "", null);
                     serial.submit(BillProjection.from(cart));
                     client.subscribe(() -> fx(() -> { if (valid(epoch)) liveDebounce.playFromStart(); }),
-                            text -> fx(() -> { if (valid(epoch)) liveStatus.setText("Trực tiếp: " + text); }));
+                            text -> fx(() -> { if (valid(epoch)) liveChanged(text); }));
                     refreshOrders(); refreshMenu();
                 }
             }));
@@ -1135,6 +1201,7 @@ public final class PosWindow implements AutoCloseable {
     @Override public void close() {
         if (closed || payments.blocksLeaving()) return;
         closed = true; ++session; liveDebounce.stop(); closeAdmin(); discovery.close(); serial.close(); speaker.close(); client.close(); images.clear();
+        liveOutage.stop(); notifications.close();
     }
 
     private void devicesChanged() {
