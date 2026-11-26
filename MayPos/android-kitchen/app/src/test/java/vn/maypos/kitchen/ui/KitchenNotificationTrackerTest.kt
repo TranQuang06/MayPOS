@@ -14,7 +14,7 @@ class KitchenNotificationTrackerTest {
         assertEquals(1, tracker.notices.size)
         assertEquals(setOf("A", "B"), tracker.notices.single().workCodes)
         assertTrue(tracker.notices.single().message.contains("2"))
-        assertEquals(1L, tracker.cue)
+        assertEquals(1L, tracker.notices.single().id)
     }
 
     @Test fun newOrderAlertsBeforeAutoReceiveAndSelfUpdateDoesNotReplay() {
@@ -22,35 +22,31 @@ class KitchenNotificationTrackerTest {
         tracker.snapshot(emptyList())
         tracker.snapshot(listOf(order("A")))
         assertEquals("Đơn mới A", tracker.notices.single().message)
-        val cue = tracker.cue
+        val id = tracker.notices.single().id
         repeat(3) { tracker.snapshot(listOf(order("A").copy(receivedAt = "received", version = 2))) }
         assertEquals(1, tracker.notices.size)
-        assertEquals(cue, tracker.cue)
+        assertEquals(id, tracker.notices.single().id)
     }
 
     @Test fun reconnectSummarizesOnlyNewIdentitiesAndRepeatedResumeIsSilent() {
         val tracker = KitchenNotificationTracker()
         tracker.snapshot(listOf(order("A")))
-        tracker.dismiss(tracker.notices.single().id)
         tracker.resumeOrReconnect()
         tracker.snapshot(listOf(order("A"), order("B"), order("C")))
-        assertEquals(setOf("B", "C"), tracker.notices.single().workCodes)
-        assertEquals(2L, tracker.cue)
+        assertEquals(setOf("B", "C"), tracker.notices.last().workCodes)
+        assertEquals(listOf(1L, 2L), tracker.notices.map { it.id })
         tracker.resumeOrReconnect()
         tracker.snapshot(listOf(order("A"), order("B"), order("C")))
-        assertEquals(2L, tracker.cue)
-        assertEquals(1, tracker.notices.size)
+        assertEquals(listOf(1L, 2L), tracker.notices.map { it.id })
     }
 
-    @Test fun dismissedWorkIsNotReplayedByPollOrReconnect() {
+    @Test fun observedWorkIsNotReplayedByPollOrReconnect() {
         val tracker = KitchenNotificationTracker()
         tracker.snapshot(listOf(order("A")))
-        tracker.dismiss(tracker.notices.single().id)
         tracker.snapshot(listOf(order("A")))
         tracker.resumeOrReconnect()
         tracker.snapshot(listOf(order("A")))
-        assertTrue(tracker.notices.isEmpty())
-        assertEquals(1L, tracker.cue)
+        assertEquals(1L, tracker.notices.single().id)
     }
 
     @Test fun resolvedSummaryRetargetsRemainingWorkAndDisappearsWhenDone() {
@@ -61,7 +57,8 @@ class KitchenNotificationTrackerTest {
         assertEquals(setOf("B"), tracker.notices.single().workCodes)
         tracker.snapshot(listOf(order("A").copy(doneAt = "done"), order("B").copy(doneAt = "done")))
         assertTrue(tracker.notices.isEmpty())
-        assertEquals(1L, tracker.cue)
+        tracker.snapshot(listOf(order("C")))
+        assertEquals(2L, tracker.notices.single().id)
     }
 
     @Test fun completedWorkAndStaleStatusNeverBecomeNewWorkAgain() {
@@ -69,7 +66,6 @@ class KitchenNotificationTrackerTest {
         tracker.snapshot(listOf(order("A").copy(doneAt = "done", status = "BEP_DA_XONG")))
         tracker.snapshot(listOf(order("A")))
         assertTrue(tracker.notices.isEmpty())
-        assertEquals(0L, tracker.cue)
     }
 
     @Test fun errorsArePerOrderAndIncidentNotPerRetryOrMessage() {
@@ -79,21 +75,19 @@ class KitchenNotificationTrackerTest {
         tracker.incident("done:A", "Chưa xác nhận xong A", "A")
         tracker.incident("receive:B", "Chưa xác nhận nhận B", "B")
         assertEquals(3, tracker.notices.size)
-        assertEquals(3L, tracker.cue)
+        assertEquals(setOf(1L, 2L, 3L), tracker.notices.mapTo(mutableSetOf()) { it.id })
         assertTrue(tracker.notices.all { it.important })
     }
 
-    @Test fun dismissingAnErrorSuppressesSameIncidentUntilRecovery() {
+    @Test fun repeatedErrorIsSilentUntilRecoveryThenGetsNewIdentity() {
         val tracker = KitchenNotificationTracker()
         tracker.incident("api", "Không đọc được đơn")
-        tracker.dismiss(tracker.notices.single().id)
         tracker.incident("api", "Không đọc được đơn")
-        assertTrue(tracker.notices.isEmpty())
-        assertEquals(1L, tracker.cue)
+        assertEquals(1L, tracker.notices.single().id)
         tracker.resolve("api")
+        assertTrue(tracker.notices.isEmpty())
         tracker.incident("api", "Không đọc được đơn")
-        assertEquals(1, tracker.notices.size)
-        assertEquals(2L, tracker.cue)
+        assertEquals(2L, tracker.notices.single().id)
         tracker.resolve("api")
         assertTrue(tracker.notices.isEmpty())
     }
@@ -111,11 +105,10 @@ class KitchenNotificationTrackerTest {
     @Test fun anotherRamSessionHasNoDurableDedup() {
         val first = KitchenNotificationTracker()
         first.snapshot(listOf(order("A")))
-        first.dismiss(first.notices.single().id)
         val next = KitchenNotificationTracker()
         next.snapshot(listOf(order("A")))
         assertFalse(next.notices.isEmpty())
-        assertEquals(1L, next.cue)
+        assertEquals(1L, next.notices.single().id)
     }
 
     private fun order(code: String) = KitchenOrder(

@@ -36,12 +36,15 @@ Cập nhật tài liệu 11/11/2026: chu kỳ xác nhận tiền thủ công cũ
 
 ### Thông báo Java POS và Android bếp — phạm vi chốt 26/11/2026
 
-- Android chỉ thông báo khi Activity đang hiển thị (STARTED); không service nền,
-  push hoặc tự nhận đơn khi app xuống nền. Đơn mới đã đọc đủ dữ liệu được báo
-  nổi, chuông và rung; không đợi RPC tự nhận thành công mới báo.
-- Java khi process còn chạy, kể cả thu nhỏ/chuyển cửa sổ: báo bếp đã nhận,
-  bếp xong/chờ giao và trả thẻ đã được backend xác nhận; chuông một lần mỗi
-  sự kiện, không nhắc định kỳ hoặc tự chuyển màn hình/giành focus.
+- Android chỉ nhận sự kiện khi Activity đang hiển thị (STARTED); không service
+  nền, push hoặc tự nhận đơn khi app xuống nền. Đơn mới đã đọc đủ dữ liệu được
+  gửi notification hệ thống, không popup phía trên board, không đợi RPC tự
+  nhận thành công. Android13+ cần quyền thông báo; channel/âm/rung/banner do OS
+  và người dùng quyết định. Thông báo đã gửi có thể còn trong ngăn thông báo.
+- Java khi process còn chạy gửi mọi thông báo mới tới hệ thống, kể cả khi đang
+  focus và thông báo nhẹ/không chuông; không dùng độ nghiêm trọng hoặc cờ âm
+  thanh để chặn hiển thị. Bếp nhận/xong/trả thẻ và các sự cố giữ cùng định danh
+  chống lặp; không nhắc định kỳ hoặc tự chuyển màn hình/giành focus.
 - Thanh toán chỉ báo thành công sau receipt RPC. Khoản thiếu/dư và kết quả
   pending/unknown/mất phiên cần phản hồi rõ, không suy thành công từ tiếng loa,
   không thu lại hoặc bỏ UUID/snapshot/giao dịch để thoát cảnh báo.

@@ -94,7 +94,7 @@ private val PaidTime = DateTimeFormatter.ofPattern("HH:mm · dd/MM", Locale.forL
 private val SyncTime = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.forLanguageTag("vi-VN")).withZone(Vietnam)
 
 @Composable
-fun KitchenApp(viewModel: KitchenViewModel) {
+fun KitchenApp(viewModel: KitchenViewModel, notificationsEnabled: Boolean, onNotificationSettings: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     KitchenTheme {
         KitchenScreen(
@@ -104,7 +104,8 @@ fun KitchenApp(viewModel: KitchenViewModel) {
             onLogout = viewModel::logout,
             onDone = viewModel::markDone,
             onBoardReady = viewModel::onBoardReady,
-            onDismissNotification = viewModel::dismissNotification,
+            notificationsEnabled = notificationsEnabled,
+            onNotificationSettings = onNotificationSettings,
         )
     }
 }
@@ -118,23 +119,29 @@ internal fun KitchenScreen(
     onLogout: () -> Unit,
     onDone: (String) -> Unit,
     onBoardReady: (List<String>, Long) -> Unit,
-    onDismissNotification: (Long) -> Unit,
+    notificationsEnabled: Boolean,
+    onNotificationSettings: () -> Unit,
 ) {
-    var targetCode by remember(state.sessionGeneration) { mutableStateOf<String?>(null) }
-    var targetRevision by remember(state.sessionGeneration) { mutableStateOf(0L) }
     Surface(Modifier.fillMaxSize(), color = KitchenColors.Background) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
-            if (state.foreground || !state.authenticated) {
-                KitchenNotificationHost(
-                    state.notifications,
-                    state.orders.mapTo(mutableSetOf()) { it.code },
-                    onOpen = { targetCode = it; targetRevision++ },
-                    onDismiss = onDismissNotification,
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    if (notificationsEnabled) "Thông báo hệ thống đã bật"
+                    else "Thông báo hệ thống đang tắt. Bật để nhận đơn và cảnh báo khi mở bếp.",
+                    Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                    color = KitchenColors.Muted,
                 )
+                TextButton(onClick = onNotificationSettings, modifier = Modifier.heightIn(min = 48.dp).testTag("notificationSettings")) {
+                    Text(if (notificationsEnabled) "Cài đặt" else "Bật thông báo")
+                }
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (state.authenticated) {
-                    KitchenBoard(state, onRefresh, onLogout, onDone, onBoardReady, targetCode, targetRevision)
+                    KitchenBoard(state, onRefresh, onLogout, onDone, onBoardReady, state.notificationTargetCode, state.notificationTargetRevision)
                 } else {
                     LoginScreen(state, onLogin)
                 }
@@ -249,6 +256,7 @@ private fun KitchenBoard(
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var confirmingCode by remember(state.sessionGeneration) { mutableStateOf<String?>(null) }
     var confirmingLogout by remember(state.sessionGeneration) { mutableStateOf(false) }
+    var openedTargetRevision by rememberSaveable(state.sessionGeneration) { mutableStateOf(0L) }
     val confirmingOrder = state.orders.firstOrNull { it.code == confirmingCode && it.doneAt == null && it.receivedAt != null }
 
     // Acknowledge the full authoritative projection after a frame, not only visible lazy tickets.
@@ -261,8 +269,9 @@ private fun KitchenBoard(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp && LocalDensity.current.fontScale <= 1.3f
-        LaunchedEffect(targetRevision) {
-            if (targetRevision == 0L || !state.foreground || confirmingOrder != null || confirmingLogout) return@LaunchedEffect
+        LaunchedEffect(targetRevision, state.foreground, state.boardRevision, confirmingCode, confirmingLogout) {
+            if (targetRevision == 0L || targetRevision == openedTargetRevision || !state.foreground ||
+                confirmingOrder != null || confirmingLogout) return@LaunchedEffect
             val preparingIndex = preparing.indexOfFirst { it.code == targetCode }
             val readyIndex = ready.indexOfFirst { it.code == targetCode }
             if (preparingIndex >= 0) {
@@ -274,6 +283,7 @@ private fun KitchenBoard(
                 withFrameNanos { }
                 readyScroll.scrollToItem(readyIndex)
             }
+            openedTargetRevision = targetRevision
         }
         Column(Modifier.fillMaxSize()) {
             BoardHeader(state, wide, onRefresh) { confirmingLogout = true }

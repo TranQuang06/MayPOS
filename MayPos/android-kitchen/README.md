@@ -58,48 +58,67 @@ không vùng cuộn lồng trong card hoặc cắt nội dung. Màn hình giữ 
 
 SDK supabase-kt **3.1.4 cộng đồng**, Auth/Postgrest/Realtime; Ktor3.1.2/OkHttp. Lifecycle socket guard nội bộ giới hạn theo phiên bản SDK để chặn reconnect ngoài vòng đời; SDK vẫn xử lý Phoenix/Postgres/heartbeat, không có protocol engine thứ hai. Khi nâng SDK phải kiểm chứng lại foreground/background/reconnect.
 
-### Thông báo trong app (chỉ foreground)
+### Thông báo hệ thống Android (chỉ phát mới khi foreground)
 
-- Một vùng **Thông báo** không modal nằm trên board/đăng nhập, dùng chung cho hai
-  tab/làn. **Xem đơn** mở đúng tab và cuộn tới phiếu nếu đơn còn trên board; **Ẩn**
-  chỉ đóng thông báo, không đổi trạng thái đơn. Không tự mở dialog hoặc giành focus.
-- Đơn hợp lệ mới được báo ngay sau snapshot có thẩm quyền, **không chờ RPC tự nhận**.
-  Lần đọc thành công đầu tiên gom các đơn chưa làm xong thành một thông báo tồn;
-  mở lại/reconnect gom phần việc chưa từng báo, không phát lại toàn bộ đơn cũ.
-  UPDATE do app tự nhận, Làm mới và snapshot lặp không tạo thông báo đơn mới.
-- Mỗi đợt thông báo mới phát âm ngắn một lần và rung ngắn khi Activity **STARTED**;
-  âm lượng/chế độ im lặng và phần cứng có thể chặn âm/rung. Không xin quyền thông
-  báo hệ thống; chỉ dùng quyền thường `VIBRATE`. Không push, service nền, âm lặp
-  hoặc nhắc định kỳ. Về nền hủy cue đang chờ, dừng âm/rung và tác vụ foreground;
-  không xếp hàng âm cũ để phát khi quay lại.
-- Cảnh báo kết quả nhận/xong **chưa xác nhận** theo từng thao tác/đơn; timeout
-  không có nghĩa server thất bại. Lỗi đọc HTTP/API riêng với mất Realtime kéo dài
-  khoảng 10 giây; Realtime mất không suy ra HTTP hỏng. Phiên thực sự hết mới báo
-  cần đăng nhập. Lỗi quan trọng giữ tới khi giải quyết hoặc người dùng Ẩn; cùng
-  sự cố chưa phục hồi không báo/rung lặp, kể cả sau khi Ẩn.
-- Danh tính sự kiện/đơn đã báo **chỉ ở RAM trong phiên đăng nhập**; không durable
-  dedup, không SharedPreferences/Room/file. Đăng xuất/process death xóa lịch sử.
-  Các thông báo không thay đổi luật ready-frame, nhận tự động hoặc Làm xong.
+- **Mọi `KitchenNotice`**, cả đơn mới/tồn và cảnh báo, đi qua Android
+  `NotificationManager`, không có popup trên board, `ToneGenerator` hoặc âm/rung
+  cục bộ. Kênh **Thông báo bếp** (`kitchen_notices_v1`) mặc định importance HIGH,
+  âm thông báo hệ thống và rung một lần cho mỗi notice; biểu tượng trạng thái
+  đơn sắc riêng. Android quyết định heads-up, âm/rung theo DND, âm lượng, phần
+  cứng, rate limit và cài đặt kênh của người dùng; app không ghi đè lựa chọn đó.
+- Android13+ cần `POST_NOTIFICATIONS`. Dòng trạng thái không popup trên màn hình
+  đăng nhập/board giải thích khi đang tắt. Bấm **Bật thông báo** mới xin quyền;
+  đã từ chối thì nút mở cài đặt thông báo ứng dụng/kênh. **Cài đặt** vẫn có khi
+  đã bật. Chỉ lưu cờ đã hỏi quyền, không lưu phiên hoặc dữ liệu đơn.
+- Đơn hợp lệ mới được báo sau snapshot có thẩm quyền, không chờ RPC tự nhận.
+  Snapshot đầu gom việc chưa xong; mở lại/reconnect chỉ gom việc chưa từng báo.
+  UPDATE tự nhận, Làm mới, state emission lặp và rotation không phát lại notice.
+  Notice bị chặn quyền/kênh hoặc phát sinh khi không foreground không xếp hàng
+  để phát bù khi cấp quyền/quay lại; sự kiện mới sau đó vẫn được báo.
+- Về nền/onStop dừng tác vụ foreground và không post thêm. Thông báo đã giao
+  **vẫn ở ngăn thông báo Android** cho đến khi người dùng mở/xóa hoặc phiên đổi;
+  không service, push, backend mới, nhắc lặp hoặc theo dõi nền. Sự cố được dedup
+  theo loại/thao tác/đơn đến khi phục hồi, không theo từng retry/thông điệp lỗi.
+  Mất Realtime hơn khoảng10 giây riêng với lỗi HTTP; timeout nhận/xong không
+  chứng minh server thất bại. Hết phiên mới báo cần đăng nhập.
+- Chạm thông báo mở app, đúng tab/làn và cuộn tới đơn nếu còn trong snapshot
+  hiện tại; chờ resume/snapshot nếu cần. Không tự mở xác nhận/làm xong, không
+  fetch theo mã trong Intent. PendingIntent immutable, data URI khác nhau cho
+  từng notice, token ngẫu nhiên và session chỉ ở RAM; intent giả, dùng lại,
+  phiên cũ/process cũ không được chọn đơn. Thông báo không gắn đơn chỉ mở app.
+- Đăng xuất/đổi phiên xóa mapping click và chỉ hủy các thông báo có tag riêng
+  của publisher bếp; không dùng `cancelAll`. Process mới cũng dọn tag bếp cũ.
+  Business dedup và delivery dedup chỉ ở RAM theo ViewModel/phiên, không
+  SharedPreferences/Room/file chứa đơn hoặc auth. Không đổi ready-frame,
+  tự nhận, guard Làm xong hoặc quy tắc snapshot/RPC.
 
-Regression tracker chạy cục bộ, không Auth/RPC hosted:
+Regression cục bộ, không Auth/RPC hosted:
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest --tests vn.maypos.kitchen.ui.KitchenNotificationTrackerTest
+.\gradlew.bat :app:testDebugUnitTest --tests vn.maypos.kitchen.ui.KitchenNotificationTrackerTest --tests vn.maypos.kitchen.ui.KitchenDeliveryTrackerTest
+.\gradlew.bat :app:assembleDebug
 ```
 
-Kiểm chứng local 26/11/2026: tracker **10 tests PASS**, `assembleDebug` thành công.
-Đã mở `KitchenScreen` thật trên emulator Pixel_5 bằng Activity fixture không
-repository/Auth/network: hai thông báo thường/lỗi hiển thị rõ; Xem đơn mở đúng
-FIX-02 ở Chờ giao; Ẩn lỗi giữ thông báo còn lại. Đã dọn Activity/manifest tạm,
-build/cài lại APK sản phẩm và mở MainActivity tới đăng nhập. Chưa kiểm chứng
-âm/rung trên điện thoại thật hoặc lỗi mạng/phiên thật; fixture không là hosted
-E2E hoặc bằng chứng tự nhận/làm xong mới.
+Tracker delivery thuần Kotlin bao phủ quyền tắt/bật (không replay), background,
+state lặp, retention qua rotation, reset session và ID riêng cho từng notice
+thường/cảnh báo. Chưa coi đây là kiểm chứng OS hoặc hosted E2E.
+
+Kiểm chứng kênh hệ thống: **17 tests PASS**, assembleDebug thành công. Trên
+Pixel_5 emulator đã quan sát hai notice thường/cảnh báo riêng trong drawer,
+channel importance4 và ONLY_ALERT_ONCE; chạm notice thực mở FIX-02 ở Chờ giao,
+không còn popup host. Chưa cấp quyền: không có notification và hiện nút bật;
+nút bật mở dialog quyền Android thật. Cho phép không replay notice cũ, sau
+Làm mới fixture chỉ post hai notice mới. Không dùng điện thoại thật, Auth/RPC
+hoặc tiền thật; tiếng/rung/heads-up dưới DND và cài đặt kênh chưa nghiệm thu.
 
 
-Smoke runtime cần kiểm tra trên thiết bị: đăng nhập/đọc tồn; thêm đơn mới khi đang
-ở tab Chờ giao; Xem đơn/Ẩn; snapshot tự nhận không báo lặp; Home/mở lại không phát
-lại âm; mất Realtime hơn 10 giây so với lỗi HTTP; timeout nhận/xong được giải quyết
-bằng snapshot; đăng xuất/đăng nhập; rotation và thiết bị không có bộ rung.
+Smoke cần chạy trên **emulator được chỉ định rõ bằng `adb -s <serial>`**:
+xin/từ chối quyền, mở cài đặt app/kênh, tắt kênh, drawer/heads-up khi app đang mở,
+chạm hai notice mở đúng đơn/làn, Home rồi chạm (chờ snapshot), rotation không
+post lại, intent giả/phiên cũ bị bỏ qua, logout dọn notice thuộc bếp. Fixture
+debug tạm dùng publisher và renderer thật, không repository/hosted/credentials;
+phải dọn Activity/manifest fixture khỏi module sau smoke. Âm/rung và heads-up
+trên máy thật, lỗi mạng/phiên thật và RPC tự nhận/xong vẫn cần nghiệm thu riêng.
 
 
 ## Nghiệm thu dữ liệu thật

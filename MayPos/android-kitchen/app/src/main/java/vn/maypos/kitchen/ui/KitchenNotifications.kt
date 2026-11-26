@@ -20,8 +20,6 @@ internal class KitchenNotificationTracker {
     private var sequence = 0L
     var notices: List<KitchenNotice> = emptyList()
         private set
-    var cue: Long = 0L
-        private set
 
     fun resumeOrReconnect() { summarize = true }
 
@@ -65,11 +63,6 @@ internal class KitchenNotificationTracker {
         notices = notices.filterNot { it.incident == key }
     }
 
-    fun dismiss(id: Long) {
-        // Keep the incident identity until recovery, even after manual dismissal.
-        notices = notices.filterNot { it.id == id }
-    }
-
     private fun add(
         message: String,
         orderCode: String? = null,
@@ -79,6 +72,5 @@ internal class KitchenNotificationTracker {
     ) {
         val id = ++sequence
         notices = notices + KitchenNotice(id, message, orderCode, important, incident, workCodes)
-        cue++
     }
 }

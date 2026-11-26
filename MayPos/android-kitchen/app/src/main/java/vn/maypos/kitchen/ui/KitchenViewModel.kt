@@ -1,8 +1,11 @@
 package vn.maypos.kitchen.ui
 
+import android.content.Context
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,12 +46,12 @@ data class KitchenUiState(
     val boardRevision: Long = 0,
     val sessionGeneration: Long = 0,
     val foreground: Boolean = false,
-    val notifications: List<KitchenNotice> = emptyList(),
-    val notificationCue: Long = 0,
+    val notificationTargetCode: String? = null,
+    val notificationTargetRevision: Long = 0,
 )
 
 /** All board coordination runs on the main dispatcher; network work suspends in the repository. */
-class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() {
+class KitchenViewModel(private val repository: KitchenRepository, context: Context) : ViewModel() {
     private val mutableState = MutableStateFlow(KitchenUiState(email = repository.config.kitchenEmail))
     val state: StateFlow<KitchenUiState> = mutableState.asStateFlow()
 
@@ -73,11 +76,12 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
     private val localMutation = mutableMapOf<String, Long>()
     private var mutationClock = 0L
     private var notifications = KitchenNotificationTracker()
-    private var lastNotificationCue = 0L
-    private var pendingNotificationCue = false
+    private val systemNotifications = KitchenSystemNotifications(context)
+    private var pendingNotificationOpen: KitchenNotice? = null
     private var outageJob: Job? = null
 
     init {
+        systemNotifications.resetSession(UUID.randomUUID().toString())
         viewModelScope.launch {
             repository.authenticated.collect { authenticated ->
                 if (loggingOut) return@collect
@@ -179,26 +183,31 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
         if (visible && mutableState.value.authenticated) requestRefresh(retryReceives = true)
     }
 
-    fun dismissNotification(id: Long) {
-        notifications.dismiss(id)
-        publishNotifications()
+    internal fun notificationsEnabled(): Boolean = systemNotifications.enabled()
+
+    internal fun notificationSettingsIntent(): Intent = systemNotifications.settingsIntent()
+
+    fun openNotification(intent: Intent) {
+        pendingNotificationOpen = systemNotifications.consumeOpenIntent(intent) ?: return
+        openPendingNotification()
     }
 
-    /** Claimed by the STARTED Activity, never replayed after rotation/backgrounding. */
-    fun consumeNotificationCue(): Boolean {
-        if (!visible || !pendingNotificationCue) return false
-        pendingNotificationCue = false
-        return true
+    private fun openPendingNotification() {
+        if (!visible || !foregroundHasSnapshot || !mutableState.value.authenticated) return
+        val notice = pendingNotificationOpen ?: return
+        pendingNotificationOpen = null
+        val current = mutableState.value
+        val code = current.orders.firstOrNull {
+            it.code == notice.orderCode || it.code in notice.workCodes
+        }?.code ?: return
+        mutableState.value = current.copy(
+            notificationTargetCode = code,
+            notificationTargetRevision = current.notificationTargetRevision + 1,
+        )
     }
 
     private fun publishNotifications() {
-        val newCue = notifications.cue != lastNotificationCue
-        lastNotificationCue = notifications.cue
-        if (newCue && visible) pendingNotificationCue = true
-        mutableState.value = mutableState.value.copy(
-            notifications = notifications.notices,
-            notificationCue = mutableState.value.notificationCue + if (newCue && visible) 1 else 0,
-        )
+        systemNotifications.publish(notifications.notices, visible)
     }
 
     private fun watchLiveOutage() {
@@ -239,8 +248,8 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
     private fun activateSession() {
         if (mutableState.value.authenticated || loggingOut) return
         notifications = KitchenNotificationTracker()
-        lastNotificationCue = 0L
-        pendingNotificationCue = false
+        pendingNotificationOpen = null
+        systemNotifications.resetSession(UUID.randomUUID().toString())
         generation++
         mutableState.value = KitchenUiState(
             email = repository.config.kitchenEmail,
@@ -263,8 +272,8 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
         failedOperations.clear()
         mutationClock = 0L
         notifications = KitchenNotificationTracker()
-        lastNotificationCue = 0L
-        pendingNotificationCue = false
+        pendingNotificationOpen = null
+        systemNotifications.resetSession(UUID.randomUUID().toString())
         mutableState.value = KitchenUiState(
             email = repository.config.kitchenEmail,
             sessionGeneration = generation,
@@ -291,7 +300,6 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
     private fun endForeground() {
         foregroundGeneration++
         foregroundHasSnapshot = false
-        pendingNotificationCue = false
         outageJob?.cancel()
         outageJob = null
         foregroundScope?.cancel()
@@ -369,6 +377,7 @@ class KitchenViewModel(private val repository: KitchenRepository) : ViewModel() 
                         notifications.snapshot(mutableState.value.orders)
                         notifications.resolve("api")
                         publishNotifications()
+                        openPendingNotification()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {

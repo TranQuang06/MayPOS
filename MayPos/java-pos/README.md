@@ -257,12 +257,19 @@ người dùng xác nhận. Harness tạm đã dọn, không có chế độ dem
   lệnh dock FAILED/UNKNOWN/EXPIRED/cần kiểm tra; stale/RF/thiết bị chỉ cảnh báo khi
   ảnh hưởng thẻ đang phục vụ, không báo chỉ vì thiếu thẻ 2. Loa/Wi-Fi/API gián đoạn
   trong phiên chờ giữ bill và cảnh báo; không tự mở/đóng/cấp/gọi/dừng.
-- Java còn chạy kể cả thu nhỏ/mất focus: dùng SystemTray nếu OS hỗ trợ, click
-  desktop mở cửa sổ rồi đi qua cùng gate điều hướng. Desktop notification và âm
-  báo do OS quyết định (có thể bị tắt/DND); không chồng beep với âm desktop.
-  Khi không có tray, vẫn beep hệ thống và giữ feed/banner/nhãn tiêu đề cho lúc
-  quay lại, không tự bật cửa sổ. Đóng ứng dụng gỡ tray. Không bảo đảm âm thanh/
-  desktop trên mọi Windows/JRE, không thông báo khi tiến trình đã đóng.
+- Mọi Notice mới đều được gửi tới SystemTray nếu OS hỗ trợ, kể cả mức thường,
+  `sound=false` và khi cửa sổ đang có focus. Hàng đợi EDT giữ thứ tự, chờ tray
+  khởi tạo rồi gửi từng mục cách nhau 5 giây, không ghi đè cả burst tức thì.
+  Feed/banner vẫn có ngay, không chờ hàng đợi desktop và không giành focus.
+  Click desktop chỉ mở cửa sổ/panel Thông báo: AWT không cung cấp ID toast được
+  click, nên không chọn bill theo thông báo mới nhất. Nút trong feed vẫn mở đúng
+  đơn/bill và giữ gate điều hướng như trước.
+- Desktop notification và âm báo do OS quyết định (có thể bị tắt/DND). AWT
+  `TrayIcon.displayMessage` không có tùy chọn mute từng thông báo; `sound=false`
+  không thêm beep cục bộ nhưng không bảo đảm OS im tiếng. Không chồng beep với
+  âm desktop. Khi tray không khả dụng, vẫn giữ feed/banner/nhãn tiêu đề, chỉ beep
+  nếu `sound=true`, không tự bật cửa sổ. Đóng ứng dụng dừng timer, xóa hàng đợi
+  và gỡ tray. Không bảo đảm desktop trên mọi Windows/JRE hoặc khi tiến trình đóng.
 - Feed/dedup chỉ ở RAM cho phiên Java, không lưu bền; lịch sử thường giới hạn
   60 mục, cảnh báo chưa giải quyết không tự bị loại. Không đưa token, tài khoản
   ngân hàng, SSID, payload hoặc nội dung lỗi thô vào thông báo.
@@ -270,13 +277,16 @@ người dùng xác nhận. Harness tạm đã dọn, không có chế độ dem
 Hồi quy hẹp, không COM/hosted/tiền thật:
 
 ```powershell
-mvn --batch-mode "-Dtest=NotificationStateTest,PaymentCoordinatorTest,DockCoordinatorTest" package
+mvn --batch-mode "-Dtest=DesktopNotificationDispatcherTest,NotificationStateTest,PaymentCoordinatorTest,DockCoordinatorTest" package
 ```
 
 Smoke UI: dùng `FxNotifications`/`NotificationState` từ harness tạm package
 `vn.pos.ui`, không khởi tạo `PosWindow`/discovery/client. Kiểm tra snapshot đầu/
 replay, nhận/xong/trả thẻ, lỗi còn hiển thị tới resolve/Bỏ qua, click trong lúc
-bill khóa, minimize/unfocused và tray/fallback, đóng cửa sổ gỡ tray. Không lấy
+bill khóa, normal/warning/silent khi cửa sổ focused, burst cách nhau 5 giây,
+minimize/unfocused và tray/fallback, click toast cũ chỉ mở feed; đóng cửa sổ
+dừng hàng đợi/gỡ tray. Hồi quy dispatcher chạy không cần JavaFX/AWT UI, kiểm tra
+eligibility/thứ tự, chờ khởi tạo, cooldown, dedup nghiệp vụ và close. Không lấy
 test RAM hoặc smoke fixture làm proof thiết bị/RF/SePay/hosted thực.
 
 Kiểm chứng local 26/11/2026: Maven package **BUILD SUCCESS**, 63 tests PASS
@@ -288,3 +298,10 @@ sự kiện vẫn nằm trong feed sau mở lại. Harness tạm đã dọn và 
 Harness compile đầu tiên dùng nhầm `Scene.lookupAll`; đã sửa sang root lookup
 trước lượt smoke PASS. Chưa kiểm chứng tiếng chuông thực, policy DND/no-tray,
 hoặc tích hợp hai app/thiết bị/hosted bằng giao dịch thật trong lượt này.
+
+Sửa kênh hệ thống sau phản hồi người dùng: package **BUILD SUCCESS**, 67 tests
+PASS (thêm4 dispatcher). Đã quan sát toast Windows cho `normal` và
+`silent-normal` khi fixture JavaFX đang focus; burst ba mục giữ FIFO thay vì
+gửi đè tức thì. Smoke dùng notifier production, không client/COM/hosted.
+Không cam kết OS luôn hiện banner hoặc im tiếng cho `sound=false`: AWT và
+chính sách thông báo Windows vẫn là giới hạn.
