@@ -56,6 +56,12 @@ public final class PosWindow implements AutoCloseable {
     private final Stage stage;
     private final Config config;
     private final SupabaseClient client;
+    private final vn.pos.dock.DockCoordinator dock;
+    private VBox dockPanel;
+    private List<OrderDetail> dockOrders = List.of();
+    private Label dockStatus;
+    private final List<DockSlotView> dockSlots = new ArrayList<>();
+    private final Map<String, OrderCardView> orderCardViews = new HashMap<>();
     private final Cart cart = new Cart();
     private final SerialDisplay serial;
     private final UartDiscovery discovery;
@@ -143,6 +149,7 @@ public final class PosWindow implements AutoCloseable {
             if (!closed && shell != null && liveDisconnected) notifications.state().condition("realtime", true,
                     "Cập nhật trực tiếp gián đoạn. Snapshot vẫn độc lập; dùng Làm mới để kiểm tra đơn.", null);
         });
+        dock = new vn.pos.dock.DockCoordinator(client, PosWindow::fx, this::dockChanged);
         discovery = backend == null ? new UartDiscovery(update -> Platform.runLater(this::devicesChanged))
                 : new UartDiscovery(backend, update -> Platform.runLater(this::devicesChanged));
         serial = new SerialDisplay(discovery, update -> Platform.runLater(this::devicesChanged));
@@ -162,6 +169,8 @@ public final class PosWindow implements AutoCloseable {
                 event.consume();
                 alert(stage, "Phiên thanh toán đang khóa", "Không thoát làm mất phiên. Trước nhận tiền, dùng Đóng phiên rõ; sau nhận tiền giữ nguyên bill và đối chiếu/thử lại cùng giao dịch.");
             } else if (cart.isEditable() && (!cart.isEmpty() || !cart.note().isEmpty()) && !confirm(stage, "Thoát MayPos?", "Đơn nháp chỉ nằm trong bộ nhớ và sẽ bị bỏ.")) {
+                event.consume();
+            } else if (dock.unresolved() && !confirm(stage, "Thẻ/lệnh dock đang theo dõi", "Có thẻ gắn đơn hoặc lệnh chưa rõ. Thoát chỉ dừng theo dõi, không gửi lệnh hoặc giải phóng thẻ.")) {
                 event.consume();
             } else close();
         });
@@ -283,6 +292,7 @@ public final class PosWindow implements AutoCloseable {
         BorderPane content = new BorderPane(workspace); content.setBottom(status); shell.setCenter(content);
         content.setTop(notifications.view());
         createSales(); createOrders(); createHistory();
+        dock.start();
         navigationButtons.clear();
         navigationButtons.put(salesView, sales);
         navigationButtons.put(ordersView, ordersNavigation);
@@ -664,6 +674,7 @@ public final class PosWindow implements AutoCloseable {
         }
     }
 
+    private void dockChanged() {
         if (closed) return;
         if (shell != null) {
             notifications.state().dock(dock.cards(), dock.snapshotOnline(), Instant.now());
@@ -671,13 +682,234 @@ public final class PosWindow implements AutoCloseable {
             checkNotificationAuth();
         }
         if (dockPanel == null) return;
+        dockStatus.setText(dock.message());
+        for (DockSlotView slot : dockSlots) slot.update();
+        for (OrderCardView card : orderCardViews.values()) card.actions.update();
+    }
+
+    private String billCode(String bill) {
+        if (bill == null) return "Chưa gắn đơn";
+        return dockOrders.stream().map(OrderDetail::order).filter(order -> bill.equals(order.id()))
+                .map(Order::code).findFirst().orElse("Đơn ngoài danh sách phục vụ");
+    }
+
+    /** Nodes stay mounted while snapshots change, including focused controls and open receipts. */
+    private final class DockSlotView {
+        private final int id;
+        private final VBox overview = new VBox(4);
+        private final Label availability = label("", "dock-slot-status");
+        private final Label pickup = label("", "muted");
+        private final Label mapping = label("", "muted");
+        private final Label age = label("", "muted");
+        private final Label physical = label("", "muted");
+        private final Label identity = label("", "muted");
+        private final Label receipt = label("", "muted");
+        private final Button call;
+        private final Button stop;
+        private final Button check;
+        private final Button retry;
+        private final VBox technical;
+
+        private DockSlotView(int id) {
+            this.id = id;
+            overview.setId("dock-slot-" + id);
+            overview.getStyleClass().add("dock-slot");
+            overview.setMinWidth(0);
+            overview.setPrefWidth(300);
+            overview.getChildren().addAll(label("Thẻ " + id, "field-label"), availability, pickup, mapping, age);
+            pickup.setId("dock-pickup-" + id);
+            availability.setId("dock-availability-" + id);
+            age.setId("dock-age-" + id);
+            call = button("Thử gọi thẻ " + id, "secondary", () -> dock.testCall(id));
+            call.setId("dock-test-call-" + id);
+            stop = button("Dừng thẻ " + id, "secondary", () -> dock.stopCard(id));
+            stop.setId("dock-stop-" + id);
+            check = button("Xác nhận đã kiểm tra khe " + id, "secondary", () -> confirmDockCard(dock.card(id)));
+            check.setId("dock-confirm-" + id);
+            retry = button("Thử lại lệnh thẻ " + id + " · cùng ID", "secondary", () -> dock.retryCard(id));
+            retry.setId("dock-card-retry-" + id);
+            FlowPane controls = new FlowPane(8, 6, call, stop, check, retry);
+            TitledPane receipts = new TitledPane("Lệnh / receipt thẻ " + id, new VBox(6, identity, receipt));
+            receipts.setId("dock-receipts-" + id);
+            receipts.setExpanded(false);
+            receipts.setAnimated(false);
+            receipts.getStyleClass().add("dock-details");
+            technical = new VBox(8, label("Khe " + id, "field-label"), physical, controls, receipts);
+            technical.setMinWidth(0);
+            technical.getStyleClass().add("dock-technical-slot");
+            for (Button control : List.of(call, stop, check, retry)) {
+                control.setWrapText(true);
+                control.setMinWidth(0);
+                control.maxWidthProperty().bind(controls.widthProperty());
+            }
+        }
+
+        private void update() {
+            vn.pos.dock.DockCard c = dock.card(id);
+            List<String> issues = dock.cardAllocationIssues(id);
+            availability.setText(issues.isEmpty() ? "Sẵn sàng cấp" : "Chưa sẵn sàng · " + issues.getFirst());
+            String stateClass = issues.isEmpty() ? "dock-ready" : "dock-blocked";
+            if (!availability.getStyleClass().contains(stateClass)) {
+                availability.getStyleClass().removeAll("dock-ready", "dock-blocked");
+                availability.getStyleClass().add(stateClass);
+            }
+            pickup.setText(c != null && c.activeCapId() == null && c.billId() == null && c.lastReturnCapId() != null
+                    ? "Lần gần nhất: đã trả thẻ" : dock.pickupStateForCard(id));
+            mapping.setText(billCode(c == null ? null : c.billId()));
+            age.setText(dock.snapshotAgeForCard(id));
+            physical.setText(c == null ? "Chưa có snapshot. Kiểm tra kết nối dock."
+                    : c.present() + " · RF " + (c.rfOnline() == null ? "UNKNOWN" : c.rfOnline() ? "UP" : "DOWN")
+                    + " · alarm " + c.alarm() + " · servo " + (c.servoBusy() ? "BUSY" : "IDLE")
+                    + "\nHiệu chuẩn: " + (c.servoCalibrated() ? "Đã đo" : "Chưa đo — không cấp")
+                    + (c.fault() == null ? "" : "\nLỗi: " + c.fault()));
+            identity.setText("Bill UUID: " + (c == null || c.billId() == null ? "—" : c.billId())
+                    + "\nCAP UUID: " + (c == null || c.activeCapId() == null ? "—" : c.activeCapId()));
+            receipt.setText(dock.receiptForCard(id));
+            call.setDisable(!dock.canTestCall(id));
+            stop.setDisable(!dock.canStop(id));
+            check.setDisable(!dock.canConfirm(id));
+            boolean retryable = dock.canRetryCard(id);
+            retry.setDisable(!retryable);
+            showNode(retry, retryable);
+        }
+    }
+
+    private void confirmDockCard(vn.pos.dock.DockCard expected) {
+        if (expected == null) return;
+        if (confirm(stage, "Xác nhận ngoại lệ · khe " + expected.cardId(),
+                "Đơn cũ: " + expected.billId() + "\nCAP cũ: " + expected.activeCapId()
+                + "\nChỉ xác nhận sau khi thực sự đặt đúng thẻ về khe PRESENT, tắt tải và kiểm tra servo không chạy."
+                + "\nKhông xác nhận thay hiệu chuẩn hoặc để thử đẩy lại. Server sẽ đối chiếu đúng CAP này."))
+            dock.confirmCard(expected.cardId(), expected.activeCapId());
+    }
+
+    private final class BillDockActions extends VBox {
+        private OrderDetail detail;
+        private int lastCard;
+        private UUID lastCap;
+        private final Label assignment = label("", "dock-assignment");
+        private final Label pickup = label("", "dock-pickup-state");
+        private final Label capReason = label("", "dock-reason");
+        private final Label callReason = label("", "muted");
+        private final Label actionMessage = label("", "status-message");
+        private final Label receipt = label("", "muted");
+        private final Button cap;
+        private final Button call;
+        private final Button stop;
+        private final Button retry;
+
+        private BillDockActions(OrderDetail detail) {
+            super(8);
+            this.detail = detail;
+            String bill = detail.order().id();
+            setId("dock-bill-" + bill);
+            getStyleClass().add("dock-bill-actions");
+            setMinWidth(0);
+            assignment.setId("dock-assignment-" + bill);
+            pickup.setId("dock-bill-pickup-" + bill);
+            capReason.setId("dock-cap-reason-" + bill);
+            callReason.setId("dock-call-reason-" + bill);
+            actionMessage.setId("dock-bill-action-message-" + bill);
+            cap = button("Cấp thẻ", "primary", () -> dock.allocate(this.detail));
+            cap.setId("dock-cap-" + bill);
+            call = button("Gọi khách", "secondary", () -> dock.call(this.detail));
+            call.setId("dock-call-" + bill);
+            stop = button("Dừng thẻ", "secondary", () -> {
+                vn.pos.dock.DockCard c = dock.cardFor(bill);
+                if (c != null) dock.stopCard(c.cardId());
+            });
+            stop.setId("dock-bill-stop-" + bill);
+            retry = button("Thử lại lệnh · cùng ID", "secondary", () -> dock.retryBill(bill));
+            retry.setId("dock-bill-retry-" + bill);
+            FlowPane controls = new FlowPane(8, 8, cap, call, stop, retry);
+            for (Button control : List.of(cap, call, stop, retry)) {
+                control.setWrapText(true);
+                control.setMinWidth(0);
+                control.maxWidthProperty().bind(controls.widthProperty());
+            }
+            TitledPane receipts = new TitledPane("Chi tiết lệnh của đơn", receipt);
+            receipts.setId("dock-bill-receipts-" + bill);
+            receipts.setExpanded(false);
+            receipts.setAnimated(false);
+            receipts.getStyleClass().add("dock-details");
+            getChildren().addAll(assignment, pickup, controls, capReason, callReason, actionMessage, receipts);
+            update();
+        }
+
+        private void update() {
+            String bill = detail.order().id();
+            vn.pos.dock.DockCard c = dock.cardFor(bill);
+            if (c != null) {
+                lastCard = c.cardId();
+                lastCap = c.activeCapId();
+            }
+            vn.pos.dock.DockCard previous = lastCard == 0 ? null : dock.card(lastCard);
+            boolean returned = c == null && lastCap != null && previous != null
+                    && lastCap.equals(previous.lastReturnCapId());
+            var preview = dock.allocationPreview(detail);
+            boolean canCap = preview.cardId() > 0;
+            assignment.setText(c != null ? "Đã gắn thẻ " + c.cardId()
+                    : canCap ? "Thẻ dự kiến: " + preview.cardId() : "Chưa gắn thẻ");
+            pickup.setText(c != null ? dock.pickupStateForCard(c.cardId())
+                    : returned ? "Đã trả thẻ " + lastCard + " · đã giải phóng liên kết"
+                    : "Cấp thẻ sau khi bếp nhận đơn. Hệ thống tự chọn khe an toàn.");
+            cap.setText(canCap ? "Cấp thẻ " + preview.cardId() : "Cấp thẻ");
+            cap.setDisable(!canCap);
+            call.setDisable(!dock.canCall(detail));
+            stop.setDisable(c == null || !dock.canStop(c.cardId()));
+            boolean retryable = dock.canRetryBill(bill);
+            retry.setDisable(!retryable);
+            showNode(retry, retryable);
+            String reason = preview.message();
+            capReason.setText(reason);
+            showNode(capReason, !canCap && !reason.isBlank());
+            callReason.setText(dock.callBlockReason(detail));
+            showNode(callReason, !callReason.getText().isBlank());
+            actionMessage.setText(dock.billActionMessage(bill));
+            showNode(actionMessage, !actionMessage.getText().isBlank());
+            receipt.setText(dock.receiptForBill(bill));
+            setAccessibleText("Điều khiển thẻ cho đơn " + detail.order().code());
+            for (Button control : List.of(cap, call, stop, retry))
+                control.setAccessibleText(control.getText() + " cho đơn " + detail.order().code());
+        }
+    }
+
     private void createOrders() {
         orderStatus = label("", "muted");
         Button refresh = button("Làm mới", "secondary", this::refreshOrders);
         serviceSummary = label("Đang đọc trạng thái bếp…", "order-summary");
+        dockOrders = List.of();
+        orderCardViews.clear();
+        dockSlots.clear();
+        dockStatus = label(dock.message(), "muted");
+        dockStatus.setId("dock-status");
+        FlowPane slots = new FlowPane(12, 8);
+        VBox technical = new VBox(12);
+        for (int id = 1; id <= 2; id++) {
+            DockSlotView slot = new DockSlotView(id);
+            dockSlots.add(slot);
+            slot.overview.prefWidthProperty().bind(javafx.beans.binding.Bindings.createDoubleBinding(() -> {
+                double width = Math.max(0, slots.getWidth());
+                return width >= 620 ? (width - 12) / 2 : width;
+            }, slots.widthProperty()));
+            slots.getChildren().add(slot.overview);
+            technical.getChildren().add(slot.technical);
+        }
+        technical.getChildren().add(dockStatus);
+        TitledPane technician = new TitledPane("Kỹ thuật dock", technical);
+        technician.setId("dock-technician");
+        technician.setAccessibleHelp("Mở kiểm tra khe, thử gọi, dừng, xác nhận ngoại lệ và xem chi tiết lệnh.");
+        technician.setExpanded(false);
+        technician.setAnimated(false);
+        technician.getStyleClass().add("dock-details");
+        dockPanel = new VBox(8, slots, technician);
+        dockPanel.setId("dock-panel");
+        dockChanged();
         orderCards = new FlowPane(12, 12); orderCards.setPadding(new Insets(2, 4, 12, 2));
-        ScrollPane list = scroll(orderCards); VBox.setVgrow(list, Priority.ALWAYS);
-        ordersView = new VBox(16, heading("Đơn đang phục vụ", refresh), label("Đơn chờ giao được đưa lên đầu. Đơn nháp bán hàng luôn được giữ nguyên.", "muted"), serviceSummary, orderStatus, list);
+        VBox content = new VBox(12, serviceSummary, dockPanel, orderStatus, orderCards);
+        ScrollPane list = scroll(content); VBox.setVgrow(list, Priority.ALWAYS);
+        ordersView = new VBox(16, heading("Đơn đang phục vụ", refresh),
+                label("Đơn chờ giao ở đầu. Cấp / gọi thẻ theo từng đơn; hoàn tất giao món là thao tác riêng.", "muted"), list);
         ordersView.setId("orders-view");
     }
 
@@ -700,9 +932,8 @@ public final class PosWindow implements AutoCloseable {
                         .comparing((OrderDetail detail) -> !"BEP_DA_XONG".equals(detail.order().status()))
                         .thenComparing(detail -> detail.order().createdAt(), Comparator.nullsLast(Comparator.naturalOrder()))
                         .thenComparing(detail -> detail.order().code())).toList();
-                orderCards.getChildren().clear();
-                for (OrderDetail detail : sorted) orderCards.getChildren().add(orderCard(detail));
-                if (sorted.isEmpty()) orderCards.getChildren().add(label("Không có đơn đang phục vụ. Đơn mới sẽ xuất hiện sau thanh toán.", "empty-state"));
+                renderOrderCards(sorted);
+                dockChanged();
                 orderStatus.setText(sorted.size() + " đơn · cập nhật " + TIME.format(Instant.now()));
                 long ready = sorted.stream().filter(detail -> "BEP_DA_XONG".equals(detail.order().status())).count();
                 long received = sorted.stream().filter(detail -> !"BEP_DA_XONG".equals(detail.order().status()) && detail.progress() != null && detail.progress().receivedAt() != null).count();
@@ -713,48 +944,115 @@ public final class PosWindow implements AutoCloseable {
         }));
     }
 
-    private Node orderCard(OrderDetail detail) {
-        Order order = detail.order();
-        boolean ready = "BEP_DA_XONG".equals(order.status());
-        boolean received = detail.progress() != null && detail.progress().receivedAt() != null;
-        Label badge = label(ready ? "Chờ giao · Bếp đã xong" : received ? "Bếp đã nhận" : "Chờ bếp nhận", ready ? "badge badge-ready" : received ? "badge badge-working" : "badge badge-waiting");
-        badge.setMinWidth(Region.USE_PREF_SIZE);
-        HBox header = heading(order.code(), badge);
-        Label code = (Label) header.getChildren().getFirst();
-        code.setWrapText(false);
-        code.setTooltip(new Tooltip(order.code()));
-        VBox title = new VBox(6, header,
-                label("Tạo lúc " + time(order.createdAt()) + " · " + money(order.total()), "muted"));
-        title.setMinHeight(Region.USE_PREF_SIZE);
-        VBox items = (VBox) linesView(detail.lines());
-        items.getChildren().add(label(order.note().isBlank() ? "Không có ghi chú" : "Ghi chú: " + order.note(), "order-note"));
-        items.setMinHeight(Region.USE_PREF_SIZE);
-        items.setPadding(new Insets(0, 6, 0, 0));
-        ScrollPane itemScroll = scroll(items);
-        itemScroll.getStyleClass().add("order-items");
-        itemScroll.setAccessibleText("Món và ghi chú của đơn " + order.code());
-        itemScroll.setPrefViewportHeight(72);
-        itemScroll.setMinHeight(Region.USE_PREF_SIZE);
-        itemScroll.setMaxHeight(Region.USE_PREF_SIZE);
-        Button complete = button(completing.contains(order.code()) ? "Đang hoàn tất…" : "Đã giao món · Hoàn tất", "primary", () -> {});
-        complete.setOnAction(event -> completeOrder(order, complete));
-        complete.setDisable(!ready || completing.contains(order.code()));
-        complete.setMaxWidth(Double.MAX_VALUE);
-        VBox footer = new VBox(8, progressView(detail.progress()), complete);
-        footer.setMinHeight(Region.USE_PREF_SIZE);
-        VBox card = new VBox(10, title, itemScroll, footer);
-        card.getStyleClass().add("order-card");
-        card.setMinWidth(0);
-        card.setMinHeight(Region.USE_PREF_SIZE);
-        card.setMaxHeight(Region.USE_PREF_SIZE);
-        card.prefWidthProperty().bind(javafx.beans.binding.Bindings.createDoubleBinding(() -> {
-            double available = Math.max(0, orderCards.getWidth() - 10);
-            int columns = Math.max(1, (int) ((available + 12) / 432));
-            return Math.max(0, Math.floor((available - 12 * (columns - 1)) / columns) - 1);
-        }, orderCards.widthProperty()));
-        card.setMaxWidth(Region.USE_PREF_SIZE);
-        if (ready) card.getStyleClass().add("ready-card");
-        return card;
+    private void renderOrderCards(List<OrderDetail> orders) {
+        dockOrders = orders;
+        Set<String> active = new HashSet<>();
+        List<Node> desired = new ArrayList<>();
+        for (OrderDetail detail : orders) {
+            String bill = detail.order().id();
+            active.add(bill);
+            OrderCardView card = orderCardViews.get(bill);
+            if (card == null) {
+                card = new OrderCardView(detail);
+                orderCardViews.put(bill, card);
+            } else card.update(detail);
+            desired.add(card);
+        }
+        orderCardViews.entrySet().removeIf(entry -> {
+            if (active.contains(entry.getKey())) return false;
+            entry.getValue().prefWidthProperty().unbind();
+            return true;
+        });
+        if (desired.isEmpty()) {
+            if (orderCards.getChildren().size() == 1 && orderCards.getChildren().getFirst() instanceof Label) return;
+            desired.add(label("Không có đơn đang phục vụ. Đơn mới sẽ xuất hiện sau thanh toán.", "empty-state"));
+        }
+        orderCards.getChildren().removeIf(node -> !desired.contains(node));
+        for (int i = 0; i < desired.size(); i++) {
+            Node node = desired.get(i);
+            if (i < orderCards.getChildren().size() && orderCards.getChildren().get(i) == node) continue;
+            orderCards.getChildren().remove(node);
+            orderCards.getChildren().add(i, node);
+        }
+    }
+
+    private final class OrderCardView extends VBox {
+        private OrderDetail detail;
+        private final Label code = label("", "page-title");
+        private final Label badge = label("", "badge");
+        private final Label summary = label("", "muted");
+        private final ScrollPane itemScroll = scroll(new VBox());
+        private final VBox progress = new VBox();
+        private final Button complete;
+        private final BillDockActions actions;
+
+        private OrderCardView(OrderDetail detail) {
+            super(10);
+            this.detail = detail;
+            String bill = detail.order().id();
+            setId("order-card-" + bill);
+            getStyleClass().add("order-card");
+            setMinWidth(0);
+            setMinHeight(Region.USE_PREF_SIZE);
+            setMaxHeight(Region.USE_PREF_SIZE);
+            FlowPane header = new FlowPane(10, 6, code, badge);
+            header.setMinWidth(0);
+            code.maxWidthProperty().bind(header.widthProperty());
+            badge.maxWidthProperty().bind(header.widthProperty());
+            VBox title = new VBox(6, header, summary);
+            itemScroll.getStyleClass().add("order-items");
+            itemScroll.setPrefViewportHeight(72);
+            itemScroll.setMinHeight(Region.USE_PREF_SIZE);
+            itemScroll.setMaxHeight(Region.USE_PREF_SIZE);
+            complete = button("Đã giao món · Hoàn tất", "secondary", () -> {});
+            complete.setOnAction(event -> completeOrder(this.detail.order(), complete));
+            complete.setId("order-complete-" + bill);
+            complete.setWrapText(true);
+            complete.setMaxWidth(Double.MAX_VALUE);
+            actions = new BillDockActions(detail);
+            VBox completion = new VBox(6, label("Giao món", "field-label"), complete,
+                    label("Hoàn tất xác nhận giao đủ món, không gọi khách hoặc điều khiển thẻ.", "muted"));
+            completion.getStyleClass().add("order-completion");
+            getChildren().addAll(title, itemScroll, progress, actions, completion);
+            prefWidthProperty().bind(javafx.beans.binding.Bindings.createDoubleBinding(() -> {
+                double available = Math.max(0, orderCards.getWidth() - 10);
+                int columns = Math.max(1, (int) ((available + 12) / 432));
+                return Math.max(0, Math.floor((available - 12 * (columns - 1)) / columns) - 1);
+            }, orderCards.widthProperty()));
+            setMaxWidth(Region.USE_PREF_SIZE);
+            update(detail);
+        }
+
+        private void update(OrderDetail value) {
+            OrderDetail previous = detail;
+            detail = value;
+            Order order = value.order();
+            boolean ready = "BEP_DA_XONG".equals(order.status());
+            boolean received = value.progress() != null && value.progress().receivedAt() != null;
+            code.setText(order.code());
+            summary.setText("Tạo lúc " + time(order.createdAt()) + " · " + money(order.total()));
+            badge.setText(ready ? "Chờ giao · Bếp đã xong" : received ? "Bếp đã nhận" : "Chờ bếp nhận");
+            badge.getStyleClass().removeAll("badge-ready", "badge-working", "badge-waiting");
+            badge.getStyleClass().add(ready ? "badge-ready" : received ? "badge-working" : "badge-waiting");
+            if (ready && !getStyleClass().contains("ready-card")) getStyleClass().add("ready-card");
+            if (!ready) getStyleClass().remove("ready-card");
+            if (itemScroll.getContent() instanceof VBox items && (items.getChildren().isEmpty()
+                    || !previous.lines().equals(value.lines()) || !previous.order().note().equals(order.note()))) {
+                VBox updated = (VBox) linesView(value.lines());
+                updated.getChildren().add(label(order.note().isBlank() ? "Không có ghi chú" : "Ghi chú: " + order.note(), "order-note"));
+                updated.setMinHeight(Region.USE_PREF_SIZE);
+                updated.setPadding(new Insets(0, 6, 0, 0));
+                itemScroll.setContent(updated);
+            }
+            itemScroll.setAccessibleText("Món và ghi chú của đơn " + order.code());
+            if (progress.getChildren().isEmpty() || !Objects.equals(previous.progress(), value.progress()))
+                progress.getChildren().setAll(progressView(value.progress()));
+            complete.setText(completing.contains(order.code()) ? "Đang hoàn tất…" : "Đã giao món · Hoàn tất");
+            complete.setDisable(!ready || completing.contains(order.code()));
+            actions.detail = value;
+            actions.update();
+            setAccessibleText("Đơn " + order.code() + ". " + badge.getText());
+        }
     }
 
     private void completeOrder(Order order, Button button) {
@@ -878,16 +1176,17 @@ public final class PosWindow implements AutoCloseable {
             status.setText("Không đăng xuất khi thanh toán chưa rõ kết quả. Thử lại cùng thanh toán; có thể dùng Đăng nhập lại POS nếu phiên đã hết hạn."); return;
         }
         if ((!cart.isEmpty() || !cart.note().isEmpty()) && cart.isEditable() && !confirm(stage, "Đăng xuất và bỏ nháp?", "Đơn nháp chưa thanh toán sẽ bị bỏ.")) return;
+        if (dock.unresolved() && !confirm(stage, "Thẻ/lệnh dock đang theo dõi", "Đăng xuất chỉ dừng theo dõi; không gửi lệnh hoặc giải phóng thẻ đang gắn đơn.")) return;
         closeAdmin(); liveDebounce.stop(); client.unsubscribe();
         liveOutage.stop();
         notifications.state().resetOrders();
         serial.submit(BillProjection.waiting());
         long epoch = ++session; ++orderRequest; ordersLoading = false; ordersQueued = false;
         shell.setDisable(true);
-        client.logout().whenComplete((ignored, failure) -> fx(() -> {
+        dock.stop().thenCompose(ignoredDock -> client.logout()).whenComplete((ignored, failure) -> fx(() -> {
             if (!valid(epoch)) return;
             if (cart.state() == Cart.State.PAID) payments.newOrder(); else cart.clearDraft();
-            menu = List.of(); categories = List.of(); images.clear(); completing.clear();
+            menu = List.of(); categories = List.of(); dockOrders = List.of(); images.clear(); completing.clear();
             showLogin();
         }));
     }
@@ -1200,7 +1499,8 @@ public final class PosWindow implements AutoCloseable {
 
     @Override public void close() {
         if (closed || payments.blocksLeaving()) return;
-        closed = true; ++session; liveDebounce.stop(); closeAdmin(); discovery.close(); serial.close(); speaker.close(); client.close(); images.clear();
+        closed = true; ++session; liveDebounce.stop(); dock.stop().whenComplete((ignored, failure) -> client.close());
+        closeAdmin(); discovery.close(); serial.close(); speaker.close(); images.clear();
         liveOutage.stop(); notifications.close();
     }
 

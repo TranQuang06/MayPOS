@@ -97,6 +97,8 @@ Không tự di chuyển/ghi đè tag đã công bố; bản sửa dùng tag mớ
 
 Hoàn tác code/docs đã chia sẻ bằng `git revert SHA_CAN_HOAN_TAC` trên một nhánh sửa lỗi, review rồi push/PR; không xóa lịch sử. Revert source **không tự hoàn tác database**: thay đổi SQL đã áp dụng phải có migration tiến mới và đánh giá dữ liệu, không chạy lại file cũ hoặc xóa dữ liệu hosted để làm Git khớp lại.
 
+Dock19/11 theo [15](15_Dac_Ta_Dock_Don_Gian.md) đã có migration tiến mới `202611190001_dock_simple.sql` cho `dock_cards_simple`/`dock_commands_simple` và bốn RPC simple; source/build/local proof tại15 §11, chưa hosted apply. Giữ dữ liệu/định nghĩa legacy `dock_state`/`dock_commands`, epoch sequence và chín RPC đã hosted apply/provision; không migrate/replay command cũ. Cutover riêng dừng dock cũ, đối soát CAP chưa rõ và chỉ thu hồi EXECUTE authenticated chín RPC dock cũ, không đụng năm bảng/bảy RPC nghiệp vụ/grants/sequence/publication. Review upgrade local có data, drift và backup miễn phí hoặc ngoại lệ mới trước xin quyền hosted/provision; push không cấp quyền apply và ngoại lệ backup đợt cũ không tự áp dụng lại. File14 giữ lịch sử, không là contract triển khai mới.
+
 ## 7. Bảo mật và tiêu chí bàn giao
 
 - `.gitignore` tại gốc và module loại cấu hình máy (`local.properties`, IDE), cache/build, `node_modules`, môi trường cục bộ và khóa ký. Gradle wrapper JAR là công cụ build cần lưu, không loại mọi `*.jar`.

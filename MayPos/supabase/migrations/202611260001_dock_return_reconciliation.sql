@@ -71,13 +71,14 @@ begin
   t := clock_timestamp();
   if p_status is not null and p_status <> 'null'::jsonb then
     -- Capture only pickup proof already persisted before this report, under the dock/card locks.
-    -- A first PRESENT + pickup snapshot cannot both prove take and close the cycle.
-    -- Only cards in this fresh device observation qualify; stored presence alone never does.
+    -- A nonnull device pickup still describes a take, not a confirmed return/reset snapshot.
+    -- Only fresh PRESENT/idle with JSON-null device proof can reconcile prior cloud proof.
     select coalesce(array_agg(c.active_cap_command_id), '{}'::uuid[]) into return_caps
       from public.dock_cards_simple c
       join jsonb_array_elements(p_status->'cards') observation on c.card_id = (observation->>'card_id')::integer
       where c.dock_id = d and c.picked_up_cap_id = c.active_cap_command_id
         and observation->>'present' = 'PRESENT' and observation->'servo_busy' = 'false'::jsonb
+        and observation->'picked_up_cap_id' = 'null'::jsonb
         and exists (select 1 from public.dock_commands_simple cmd where cmd.command_id = c.active_cap_command_id
           and cmd.dock_id = d and cmd.card_id = c.card_id and cmd.op = 'CAP' and cmd.sent_at is not null);
     for item in select value from jsonb_array_elements(p_status->'cards') loop

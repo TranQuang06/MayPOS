@@ -1,5 +1,7 @@
 # Database POS Java – Android bếp
 
+**Dock simple — source/local proof và deployment theo báo cáo người dùng:** [migration simple](migrations/202611190001_dock_simple.sql) → [pickup proof](migrations/202611190002_dock_pickup.sql) → [return reconciliation](migrations/202611260001_dock_return_reconciliation.sql) (**bản mới chưa apply hosted**). Người dùng báo đã chạy migration cũ; trợ lý không suy migration history từ local test và không chạy lại chúng. Provision có [bản psql tham số](provision_dock.sql) hoặc [bản SQL Editor cho đúng UID đã duyệt](provision_dock_sql_editor.sql), không chạy cả hai. [Đặc tả15 §8/§16](../../doc/15_Dac_Ta_Dock_Don_Gian.md) ghi hợp đồng/quyền hiện hành. Không db reset/drop/truncate/reseed hoặc fixture trên hosted.
+
 ## 1. Trạng thái và phạm vi
 
 Project hosted **lotjzhpkjjegffhrqvbw** đã có; người dùng đã chạy migration/gán ba Auth roles. URL/public key/email ở client-config.json, không mật khẩu. Người dùng cung cấp ảnh **17 hosted read-only checks và 25 hosted workflow checks PASS**, gồm login/JWT, RPC đọc/ghi và luồng đơn đầy đủ. Realtime WebSocket và Java/Android UI chưa được kiểm chứng; PostgreSQL local37 checks là proof riêng.
@@ -107,3 +109,68 @@ Nhập password ẩn theo thứ tự admin (`quantri@gmail.com`), POS (`thungan@
 Script tạo **một danh mục, một món và một bill được đánh dấu KIỂM THỬ**, mỗi lượt có mã riêng; test payment UUID retry/conflict, projection đã có dữ liệu không tiền, receive/done/complete và các retry, kiểm tra đơn ra khỏi active list. Không sửa đơn/menu/quyền hiện có, không delete. Sau thành công chỉ ẩn món vừa tạo; danh mục/đơn thử còn để xem lịch sử. Nếu lỗi, dữ liệu thử đã tạo vẫn giữ nhãn và các ID được in để đối chiếu, không tự rollback toàn luồng hoặc tạo credentials giả.
 
 Luồng Auth/PostgREST/RPC thật đã đạt **25 checks** theo ảnh người dùng cung cấp, có projection bếp chứa món tiếng Việt và không tiền, payment idempotency/conflict, nhận/xong/hoàn tất và retries. Không kiểm chứng Realtime WebSocket delivery/Java UI/Android UI; các bề mặt này được triển khai và chạy riêng sau.
+
+## 10. Dock simple — nâng cấp không thay nghiệp vụ
+
+Chỉ apply **toàn bộ** `202611190001_dock_simple.sql` một lần trên baseline đã có hai migration cũ. Không sửa/replay chúng. Migration thêm đúng hai bảng `dock_cards_simple`, `dock_commands_simple` (identity order bigint, TTL10giây), RLS SELECT và bốn RPC typed/flat; không seed Auth/card/bill, không thêm publication. Các bảng nghiệp vụ, private.app_roles, sequence mã đơn, RPC/helpers/grants nghiệp vụ và mọi rows dock cũ được bảo toàn. Chỉ EXECUTE authenticated của chín RPC dock cũ bị thu hồi; không alias/fallback sang hợp đồng phiên cũ.
+
+Sau đó apply **toàn bộ** `202611190002_dock_pickup.sql` đúng một lần, kể cả khi simple001 đã có dữ liệu. Bản nâng cấp chỉ thêm `dock_cards_simple.picked_up_cap_id uuid` nullable và CHECK null hoặc bằng CAP hiện tại không-null, thay body bốn RPC cùng signature. Không sửa migration001, rows/mapping/receipt cũ, RLS/grants/publication hoặc nghiệp vụ. Existing DONE có proof null nghĩa **Chờ lấy thẻ** bình thường, không tự đặt needs_check.
+
+Trong `p_status.cards`, mỗi card bắt buộc có `picked_up_cap_id`: UUID36 chữ thường canonical hoặc JSON null. Chỉ proof đúng dock/card/CAP hiện tại đã SENT (`sent_at` không-null) được lưu. Null/stale/wrong-card proof không xóa hoặc thay proof hiện tại và không làm mất snapshot lành mạnh. Mỗi lần clear/replace mapping đều clear proof. Matching `p_returns` vẫn áp dụng nếu cloud bỏ lỡ take status; raw presence không có proof không tự trả thẻ.
+
+Bản tiến mới `202611260001_dock_return_reconciliation.sql` chỉ `CREATE OR REPLACE` body của `rpc_dock_simple_report(jsonb,jsonb,jsonb)` trong một transaction; không DDL bảng, không provision/reset/backfill, không sửa rows/receipt, signature/OID/owner/grants/RLS/publication hoặc định nghĩa RPC khác. **Chưa apply hosted. Đã chạy regression trên PostgreSQL local: PASS227 assertions ngày26/11/2026.**
+
+Quy tắc trả tự động: sau khi khóa dock→card, chụp CAP có **pickup proof đã lưu từ report trước** khớp CAP hiện tại của đúng dock/card và CAP đã từng SENT. Chỉ xét card có trong **`p_status` mới của request hiện tại**, `present=PRESENT`, `servo_busy=false` và **device `picked_up_cap_id` là JSON null** (STM đã xóa dấu taken khi trả/reset). Device proof khác null — dù khớp, stale hoặc sai CAP/card — không kích hoạt fallback. Sau lưu observation/kết quả và xử lý `p_returns` rõ ràng trước (giữ ACK `APPLIED`), đối soát các CAP còn khớp rồi clear `current_bill_id`, `active_cap_command_id`, `picked_up_cap_id`, `needs_check`; lưu `last_return_cap_id`. Không đọc/ghi hoặc gate theo trạng thái bill/bếp: bill đang phục vụ hoặc đã hoàn tất đều giữ nguyên. Receipt lịch sử không đổi.
+
+STM reset mất CAP/pickup/returned trong RAM vẫn trả được nếu cloud đã có proof và nhận PRESENT/IDLE mới với device proof null. Snapshot PRESENT ban đầu không có cloud proof, proof stale/sai card/chưa SENT, device proof còn nonnull, ABSENT/UNKNOWN, servo busy hoặc report chỉ kết quả/status null không thể tự free. Một report đầu tiên vừa PRESENT vừa mang pickup đúng chỉ lưu proof, **không** tự khép chu kỳ; observation PRESENT/IDLE mới tiếp theo phải có device proof null mới đối soát được. Khi servo còn busy phải chờ observation idle mới. Explicit return đúng CAP vẫn không cần pickup đã upload hoặc device proof null; wrong/late/duplicate return và proof CAP cũ không tác động reservation mới. Nếu cả cloud lẫn STM chưa từng giữ proof, không suy đã lấy từ cảm biến; dùng đối chiếu CAS có người kiểm thực tế.
+
+CAP `DONE` chỉ hoàn tất chu kỳ servo hữu hạn, **không chứng minh người đã lấy thẻ**. Chờ lấy thẻ không có hạn30giây/60giây, không tự UNKNOWN/needs_check, không thêm gate CALL/thanh toán/hoàn tất. Proof khớp CAP mới là **Đã lấy thẻ**. Confirm CAS là ngoại lệ mất cạnh/reset, không phải bước bắt buộc khi chờ lấy.
+
+| RPC | JSON body / quyền |
+|---|---|
+| `rpc_dock_simple_submit` | `p_command_id` UUID36, `p_card_id`1/2, `p_op` CAP/CALL/STOP, `p_bill_id` UUID/null (mặc định null); pos/admin |
+| `rpc_dock_simple_fetch` | `{}`; device riêng |
+| `rpc_dock_simple_report` | `p_status` object cards đúng2 hoặc null, `p_results` array≤4, `p_returns` array≤2; device riêng |
+| `rpc_dock_simple_confirm_card` | `p_card_id`, `p_expected_cap_id` UUID/null; pos/admin, đối chiếu vật lý ngoại lệ theo CAS |
+
+Không bọc `p_request`, không epoch/boot/session/owner lease. Response có `code`, `server_time` ISO UTC; `command_order` luôn decimal **string**. Submit dedup UUID+payload trước kiểm trạng thái; không tự tạo lệnh từ poll. CAP chỉ reserve bill đã thanh toán/chưa kết thúc/bếp nhận và card đích fresh≤5giây/PRESENT/calibrated/idle/RF UP/alarm OFF. Khe2 thiếu không khóa khe1. CALL nghiệp vụ yêu cầu đúng mapping và bếp xong; CALL billnull thử riêng thẻ chỉ khi không gắn bill. STOP billnull vẫn dùng khi đang gắn bill, không đòi snapshot/RF/bếp xong và supersede CALL QUEUED, không giả kết quả SENT.
+
+Fetch expire QUEUED rồi claim tối đa1 STOP trước/order, commit SENT trước dispatch; **không bao giờ trả lại SENT**. Mất HTTP claim không được phát lại. ESP restart SELECT own SENT rồi report UNKNOWN trước fetch; sau60giây orphan SENT được đánh UNKNOWN. CAP UNKNOWN giữ mapping và `needs_check` riêng khe; CALL/STOP UNKNOWN không khóa card. Return đúng CAP hiện tại (explicit hoặc đối soát PRESENT/IDLE với pickup proof có trước theo migration mới), expiry chắc chắn chưa SENT hoặc thất bại chắc chắn trước tác dụng mới clear mapping; presence không proof không tự free. Receipt final bất biến: duplicate ACK, mismatch trả `rejected_results/FINAL_MISMATCH` từng item và vẫn lưu physical status lành mạnh. Confirm từ chối SENT<30giây; stale SENT thành UNKNOWN, giữ receipt DONE/UNKNOWN đã có.
+
+Mọi writer khóa theo thứ tự nhất quán trong **transaction SQL ngắn**: submit UUID→bill→progress→dock→card→command; fetch/report/confirm dock→card→command, không khóa business ở chiều ngược. Không giữ transaction qua HTTPS/UART/RF.
+
+### Cutover/provision cần phép riêng
+
+1. Read-only review hosted migration history/schema/grants, kế hoạch backup miễn phí hoặc ngoại lệ **mới** do người dùng chọn; quyền/ngoại lệ đợt cũ không áp dụng tự động.
+2. Dừng toàn bộ app/firmware dock cũ. Đọc `dock_state` và CAP cũ PENDING/CLAIMED/UNKNOWN; kiểm cơ khí, bill và mọi `active_cap_id` đang giữ trước cutover. Không âm thầm xóa mapping lịch sử.
+3. Sau quyền apply riêng, chạy các migration chưa apply đúng thứ tự `202611190001`→`202611190002`→`202611260001`, mỗi file nguyên transaction; kiểm history/drift để không replay file đã có. Với dataset đã có001/002, chỉ chạy **toàn bộ** `202611260001_dock_return_reconciliation.sql` sau review/backup hoặc ngoại lệ mới được duyệt; không chạy bootstrap/provision, không sửa/xóa mapping/bill để “làm sạch”. Bản mới chỉ thay function, không tự đối soát dữ liệu ngay lúc apply; cần device report mới. Nếu apply lỗi thì rollback nguyên transaction, không chạy rời từng đoạn. Sau quyền provision riêng, duyệt UUID Auth dedicated hiện có (có thể tái sử dụng device cũ), xác nhận **không có app_roles**.
+4. `provision_dock.sql` là **psql-only**, có `\if`/`:'variable'`; không paste vào Dashboard SQL Editor. Dùng lệnh mẫu đầu file trên kết nối được duyệt, `old_clients_stopped=true`, `reconciled_legacy_cap_ids` JSON array đúng toàn bộ CAP còn unresolved/active đã được đối soát thực tế. Sai/thiếu tập ID sẽ rollback. File chỉ insert hai hàng **bảng mới** UNKNOWN, không update/delete legacy, không đổi tài khoản hoặc reset khi đã provision.
+5. Nạp/cutover firmware/app cũng cần phép riêng; local SQL PASS không chứng minh phần cứng hoặc hosted đã nâng cấp. Không tạo đơn/thu tiền thử hosted để chứng minh.
+
+### Runner local cô lập
+
+Từ `MayPos/supabase`: `node tests/dock-smoke.mjs` (dependencies đã pin trong tests; port55440 phải trống). Runner chỉ mở embedded PostgreSQL tạm, không nhận URL/env hosted; bootstrap hai migration lịch sử **chỉ trong cluster mới**, tạo dữ liệu nghiệp vụ và legacy receipts/mappings trước upgrade001, simple QUEUED/DONE trước upgrade002, rồi giữ mapping/receipt và pickup cloud có sẵn khi upgrade `202611260001`. So sánh rows/catalog/schema/ACL/RPC/sequence/publication đầy đủ: chỉ chín EXECUTE retirement của001, column/CHECK/body của002 và đúng một report body của bản mới được thay; Auth users và lịch sử lệnh cũng bảo toàn. Giữ guard provision thật, RLS/device permissions, race dedup/reserve/fetch, lost-claim no replay, expiry/orphan, STOP, card/RF independence, confirmationCAS và immutable receipt. Regression mới chạy function PostgreSQL thật cho bill đã thanh toán/bếp đang làm và bill đã hoàn tất, STM reset proof null nhưng cloud proof có trước, không proof/contradictory report/result-only không free, servo busy đợi idle, stale/wrong-card/late/duplicate return, race CAP mới và trả riêng từng card. Fixture hoàn tất bill trong transaction local rồi rollback để baseline nghiệp vụ toàn bộ vẫn so sánh nguyên vẹn. Fixture không lên hosted. Runner không kiểm psql CLI, Auth/JWT/PostgREST/Realtime thật, drift/backup live hoặc UART/RF/cơ khí.
+
+Lần kiểm chứng001 trước đây: `node tests/dock-smoke.mjs` **PASS159 assertions** trên PostgreSQL embedded. Số này là lịch sử trước pickup002, không phải bằng chứng apply/provision hosted hoặc nghiệm thu phần cứng.
+
+
+### Provision SQL Editor — đợt được duyệt 20/11/2026
+
+Người dùng đã cung cấp: Auth UID `06bdc5cd-5920-483e-a24d-cab2b662f5d8`, email `dock@gmail.com`, roleNULL; bảng simple không có hàng và truy vấn CAP legacy chưa xử lý không trả hàng. Log board đã TLS connected/Auth ready nhưng DOCK_DEVICE_FORBIDDEN. Người dùng đã cho phép chuẩn bị SQL provision hai hàng, chấp nhận bỏ backup riêng bước này và xác nhận dừng client dock cũ; không phải quyền cho các deployment khác.
+
+Mở `provision_dock_sql_editor.sql`, copy **toàn bộ** vào Dashboard SQL Editor và Run một lần. Không paste bản `provision_dock.sql` psql-only. Script chỉ INSERT DOCK_01/card1,2 UNKNOWN với UID trên sau khi lock/kiểm lại email+không app_roles, pickup migration có mặt, không CAP legacy active/unresolved, cả hai bảng simple còn rỗng. Nếu điều kiện đã thay đổi thì abort, không ON CONFLICT/reset/xóa lịch sử. Chạy lại sau provision bị từ chối thay vì ghi đè.
+
+SELECT cuối phải hiển thị đúng hai hàng; bill/CAP/last_seen/proofNULL lúc mới tạo là bình thường. Sau đó người vận hành restart ESP32 mới để thoát authDenied403, mở Java và đợi snapshot thật rồi Thử gọi1/Dừng1. Chưa cần thẻ2 vật lý hoặc đơn thử. Nếu script báo lỗi, gửi nguyên lỗi và không tự xóa hàng để chạy lại.
+
+Đã kiểm chứng file SQL Editor thật bằng17 assertions trên PostgreSQL cô lập với cả bốn migration production: từ chối thiếu/sai Auth, thiếu pickup migration, app role, CAP pending hoặc active; thành công đúng hai hàng; business/legacy/Auth/ACL không đổi; rerun không reset. Không hosted/COM; đây không phải xác nhận người dùng đã chạy provision.
+
+### Kiểm chứng đối chiếu trả — 26/11/2026
+
+`node tests/dock-smoke.mjs`: **PASS227 local upgrade/security/concurrency assertions**.
+Đã kiểm migration trên dataset có business/legacy/simple mappings/receipts và
+pickup proof; chỉ report function đổi body, OID/ACL và phần còn lại được giữ.
+Có hồi quy trả khi bill còn bếp nhận hoặc đã hoàn tất, reset với device proof
+null, không free từ PRESENT trước lấy hoặc proof mới cùng report, busy phải chờ
+idle, proof sai/non-null không gỡ replacement đã có proof, card độc lập và
+explicit return bỏ lỡ pickup. Đây là PostgreSQL/Auth fixture cô lập; không
+hosted apply/provision/drift/backup, không PostgREST/JWT/Realtime hay phần cứng.

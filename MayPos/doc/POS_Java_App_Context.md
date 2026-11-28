@@ -1,5 +1,7 @@
 # Context triển khai POS Java và Android bếp
 
+**Context dock mới18/11/2026:** dùng [root14](../../doc/14_Dac_Ta_Trien_Khai_Dock_STM32_ESP32_Java.md) làm hợp đồng triển khai Java/STM32/ESP32/Supabase. Quy mô đúng2thẻ, không3–5; Supabase polling thay MQTT, hai bảng kỹ thuật additive, ACK trả cloud, reset đối soát thủ công. Các mô tả dock cũ bên dưới không phải yêu cầu triển khai mới; phần thanh toán/Android và hiện trạng/bằng chứng giữ nguyên. Không chạy migration cài mới trên hosted có data; apply/nạp cần quyền riêng.
+
 Bản4.4, ngày04/11/2026. [Chỉ mục](README.md) · [Schema/setup thật](../supabase/README.md). Java/ESP32 đã được cho phép triển khai; không đổi SQL/Android.
 
 ## 1. Nhiệm vụ hiện tại

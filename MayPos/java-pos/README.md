@@ -1,6 +1,6 @@
 # May POS — JavaFX / Supabase
 
-Ứng dụng quầy cho **một POS và một máy Android bếp**, online. Supabase là database duy nhất; Java đọc REST, ghi RPC và theo dõi `tien_trinh_bep` bằng Postgres Changes. Không có JDBC, MySQL, SQLite, HTTP server nội bộ, MQTT/dock hoặc thẻ giả.
+Ứng dụng quầy cho **một POS và một máy Android bếp**, online. Supabase là database duy nhất; Java đọc REST, ghi RPC và theo dõi `tien_trinh_bep` bằng Postgres Changes. Không có JDBC, MySQL, SQLite, HTTP server nội bộ, MQTT hoặc thẻ giả. Dock dùng cầu nối Supabase riêng, không USB.
 
 ## Chạy bằng IntelliJ IDEA
 
@@ -237,6 +237,97 @@ người dùng xác nhận. Harness tạm đã dọn, không có chế độ dem
 [đơn phục vụ](../doc/images/java-pos-ui/orders-fullscreen.png),
 [lịch sử](../doc/images/java-pos-ui/history-fullscreen.png) và
 [quản trị](../doc/images/java-pos-ui/admin-menu-fullscreen.png) dùng dữ liệu cục bộ.
+
+## Dock hai thẻ đơn giản (triển khai local 19/11/2026)
+
+`vn.pos.dock` dùng Auth/HTTPS hiện có của POS, đọc `dock_cards_simple` và
+`dock_commands_simple`, gọi hai RPC typed/JSON phẳng `rpc_dock_simple_submit`
+và `rpc_dock_simple_confirm_card`. Không mở USB dock; thanh toán vẫn
+`p_ma_the=NULL`. Không thay loa/SePay, TFT, discovery hay Android.
+
+Màn Đơn phục vụ ưu tiên thao tác ngay trên từng bill: thẻ dự kiến/đang gắn,
+**Cấp thẻ 1/2**, **Gọi khách**, **Dừng thẻ**, tiến độ lấy/trả và phản hồi thao tác.
+Hai ô đầu trang chỉ tóm tắt khả dụng; RF/alarm/servo/hiệu chuẩn, receipt UUID,
+Thử gọi/Dừng và xử lý ngoại lệ nằm trong **Kỹ thuật dock** thu gọn.
+Thử gọi không cần phiên/snapshot/RF UP nhưng chỉ khi thẻ chưa gắn đơn; STOP vẫn
+dùng được khi có đơn. Thiếu thẻ 2 không chặn thẻ 1. Không còn đăng ký/giữ PD4/
+kích hoạt/đối soát cả hai.
+
+Nhân viên bấm Cấp cho đơn đã thanh toán, chưa kết thúc, bếp đã nhận. Chọn vòng
+giữa các khe PRESENT, RF UP, alarm OFF, servo IDLE/đã hiệu chuẩn, snapshot ≤5s
+và không giữ bill/CAP chưa rõ. Gọi nghiệp vụ chỉ sau bếp xong và đúng liên kết.
+Không tự Gọi khi bếp xong, không phát lệnh từ poll/Realtime/reconnect/thoát.
+Timeout giữ nguyên UUID/card/op/bill để thử lại; UNKNOWN CAP không cấp lại hoặc
+đổi sang thẻ khác. Chỉ return khớp CAP hoặc xác nhận ngoại lệ mới mở lại khe đó.
+
+Khi chưa thể Cấp/Gọi, lý do và hướng xử lý hiển thị ngay dưới các nút của bill,
+không phải đoán từ nút mờ. Preview thẻ không ghi dữ liệu hoặc đổi lượt chọn.
+Snapshot ở tương lai báo lệch giờ và yêu cầu đồng bộ giờ Windows, không hiển thị
+`0s CŨ` hay nới điều kiện ≤5s. Lỗi thao tác giữ nguyên qua các lần poll; retry chỉ
+hiện khi còn lệnh chưa rõ, dùng lại đúng UUID/payload. Các control giữ nguyên node
+qua poll/làm mới đơn để không mất focus bàn phím. Hoàn tất giao món là thao tác
+riêng, không tự Gọi/Dừng/cấp/trả thẻ.
+
+`picked_up_cap_id` trong REST/model chỉ chứng minh lấy thẻ khi khớp `active_cap_command_id`.
+CAP `DONE` chỉ hoàn tất chu kỳ servo: chưa có proof thì **Chờ lấy thẻ**, proof
+khớp và ABSENT thì **Đã lấy thẻ**. Nếu proof còn gắn nhưng đã PRESENT, hiển thị
+**Đã đặt vào khe · chờ xác nhận trả** (hoặc chờ servo), không giả thẻ còn ở ngoài.
+QUEUED/SENT vẫn Đang cấp; UNKNOWN giữ kiểm tra thủ công. Không có hạn chờ người
+30giây, không tự needs_check/lặp CAP; không thêm gate gọi/thu tiền/hoàn tất.
+Trả được server xác nhận sẽ giải phóng liên kết độc lập trạng thái bill cũ,
+kể cả bill còn bếp nhận hoặc không nằm trong danh sách phục vụ. Java không tự
+xóa mapping cục bộ hay phát RPC từ poll để làm nút Cấp sáng.
+
+**Xác nhận đã kiểm tra khe** chỉ là ngoại lệ khi không đủ proof đối chiếu trả/CAP chưa rõ:
+dialog hiện bill/CAP cũ, yêu cầu đúng thẻ PRESENT, tải OFF, servo IDLE; RPC CAS
+đúng CAP đã xem, server từ chối SENT còn trong ngân sách 30s và giữ receipt lịch sử.
+Không dùng xác nhận để vượt hiệu chuẩn; đây không phải bước bắt buộc trong chờ lấy thẻ bình thường. Logout/thoát chỉ ngừng theo dõi.
+Mạng/UART/RF lỗi không xác nhận cơ khí; PD4/hard cap trên thẻ vẫn độc lập.
+
+Kiểm tra local hẹp: `mvn -Dtest=DockCoordinatorTest package`.
+Fixture unit `DockCoordinatorTest.Cloud` implement `DockTransport`
+(cards/receipt/submit/confirmCard), inject vào `DockCoordinator(..., Clock)`.
+UI local dùng backend UART mô phỏng và endpoint HTTPS loopback; không cần Auth
+thật hoặc native COM. Selectors: `#dock-panel`, `#dock-test-call-1/2`,
+`#dock-stop-1/2`, `#dock-confirm-1/2`, `#dock-pickup-1/2`.
+API fixture: `DockCard.pickedUpCapId()`, `pickedUp()` (so khớp CAP hiện tại),
+`DockCoordinator.pickupStateForCard(int)` cho nhãn hiển thị. `Cloud.assign()`
+và confirm clear proof cùng mapping; fixture có thể đặt `picked_up_cap_id` để
+mô phỏng status đã được SQL xác thực. Pickup cần SQL002; đối chiếu trả sau mất dấu
+return/CAP RAM cần thêm `202611260001_dock_return_reconciliation.sql` trên baseline
+001/002, không replay migration cũ. Migration bổ sung chưa được apply hosted.
+Chưa apply hosted, provision, flash/reset hay nghiệm thu cơ khí bằng các test này.
+
+### Kiểm chứng UI cấp thẻ theo bill — 25/11/2026
+
+- `mvn -Dtest=DockCoordinatorTest package`: BUILD SUCCESS, 34 test đạt.
+- Đã chạy PosWindow thật với backend UART mô phỏng và HTTPS loopback: chặn Cấp
+  khi vắng thẻ/chưa hiệu chuẩn/lệch giờ; thẻ 1 sẵn sàng vẫn cấp được khi thiếu
+  thẻ 2; CAP đúng bill/card và chỉ gửi một lần; chờ lấy → đã lấy → trả khớp CAP
+  rồi giải phóng liên kết. Bếp xong không tự CALL; bấm Gọi/Dừng gửi đúng thao tác.
+- Đã quan sát ảnh UI ở cửa sổ thường và 1000×850; control/focus bàn phím giữ qua
+  polling. Selector bill bổ sung: `#dock-bill-<bill UUID>`, `#dock-cap-<bill UUID>`,
+  `#dock-call-<bill UUID>`, `#dock-bill-stop-<bill UUID>`,
+  `#dock-bill-retry-<bill UUID>`, `#dock-cap-reason-<bill UUID>`.
+- Đây là proof local, không phải nghiệm thu cơ khí/RF thật. Không gọi hosted,
+  không mở COM thật, không tạo thanh toán/hoàn tất đơn, không apply SQL hay nạp
+  firmware. Khi chạy thật vẫn cần cảm biến PRESENT, servo đã hiệu chuẩn và các
+  điều kiện cấp đã chốt; UI không bỏ qua gate này.
+
+### Trả thẻ và tái cấp bill khác — 26/11/2026
+
+- `mvn -Dtest=DockCoordinatorTest package`: BUILD SUCCESS, 36 test đạt; có hồi
+  quy PRESENT + proof đã lấy, xác nhận trả/receipt muộn không giữ local CAP cũ,
+  cấp cho bill mới khi bill cũ chưa kết thúc.
+- Đã chạy PosWindow thật với HTTPS loopback/UART mô phỏng: Cấp bill cũ → lấy →
+  đặt lại chờ xác nhận (chưa cho Cấp) → snapshot server đã trả → Cấp bill mới.
+  Bill cũ vẫn paid/bếp nhận và ngoài danh sách; thiếu thẻ2 không chặn thẻ1;
+  focus/nút giữ qua polling. Chỉ hai CAP do bấm tay, khác UUID; không thanh toán,
+  hoàn tất bill hoặc tự phát CALL/STOP/confirm từ poll.
+- Không thay firmware/hardware/SQL hosted trong phép kiểm UI. Đối chiếu SQL
+  được kiểm riêng bằng PostgreSQL local; hướng dẫn triển khai ở
+  `../supabase/README.md` và tài liệu15 §19. Chỉ restart Java chưa đủ để sửa cloud
+  đang dùng RPC002 nếu đã mất dấu return; cần migration bổ sung được phép.
 
 ## Thông báo tại quầy (trong tiến trình Java)
 

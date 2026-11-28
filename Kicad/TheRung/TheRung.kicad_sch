@@ -2738,8 +2738,8 @@
 			(on_board yes)
 			(in_pos_files yes)
 			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "U"
-				(at 0.508 1.27 0)
+			(property "Reference" "U1"
+				(at 8.89 5.08 0)
 				(show_name no)
 				(do_not_autoplace no)
 				(effects
@@ -2759,7 +2759,7 @@
 				)
 			)
 			(property "Footprint" "stm8s103f3p6_Footprints:Module_STM8S103F3P6_Blue"
-				(at 9.144 -29.718 0)
+				(at 8.89 2.54 0)
 				(show_name no)
 				(do_not_autoplace no)
 				(effects

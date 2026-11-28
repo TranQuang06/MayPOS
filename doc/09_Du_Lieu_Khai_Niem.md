@@ -1,10 +1,12 @@
-# Dữ liệu hiện hành — năm bảng hosted Supabase
+# Dữ liệu hiện hành và đích dock đơn giản
 
 [Chỉ mục](README.md) · [Luồng](05_Luong_Nghiep_Vu_Trang_Thai_Don.md) · [Giao tiếp](07_Giao_Tiep_He_Thong.md)
 
+**Hợp đồng dock chốt19/11/2026:** [15](15_Dac_Ta_Dock_Don_Gian.md) là nguồn triển khai lại; [14](14_Dac_Ta_Trien_Khai_Dock_STM32_ESP32_Java.md) chỉ là lịch sử. Hosted đã có `dock_state`, `dock_commands`, epoch sequence và chín RPC dock cũ, đã provision và người dùng thử một thẻ, chưa nghiệm thu. Hai bảng mới `dock_cards_simple`/`dock_commands_simple` và bốn RPC simple ở15 §8 chưa có code/chưa apply. Giữ toàn bộ dữ liệu legacy; không replay command cũ hoặc chạy lại migration cài mới.
+
 Cập nhật tài liệu 11/11/2026. Đây là mô tả schema đã hiện thực, không thiết kế tám bảng còn chờ chọn field/type. Nguồn chính xác: [migration 202610150001_menu_orders_kitchen.sql](../MayPos/supabase/migrations/202610150001_menu_orders_kitchen.sql). SePay User API v1/UART revision 2 theo [08](08_Loa_Chuyen_Khoan.md) và [07 §12.5](07_Giao_Tiep_He_Thong.md#125-javaesp32-loa-hợp-đồng-uart-v2-cho-sepay-v1) không đổi SQL/schema/RPC hoặc Android. Kiểm chứng ngày 10/11 ở [nhật ký §19](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026): người dùng xác nhận khoản chuyển mới → loa đọc → Java tự thanh toán → bếp nhận đơn. Không có mã đơn/số tiền mới, không suy bếp xong/hoàn tất; §16–18 là lịch sử.
 
-Cập nhật thiết kế dock ngày16/11/2026 chỉ phân biệt schema hiện hữu với hợp đồng lệnh Supabase tương lai; không sửa SQL hoặc tạo dữ liệu/migration.
+Hợp đồng dock19/11/2026 đã có migration/source và kiểm chứng local theo15 §11; chưa hosted apply/provision/nạp. Fixture chỉ dùng PostgreSQL cô lập, không tạo dữ liệu thử trên hosted.
 
 ## 14. Năm bảng public nghiệp vụ
 
@@ -16,7 +18,7 @@ Cập nhật thiết kế dock ngày16/11/2026 chỉ phân biệt schema hiện 
 | `chi_tiet_bill` | Bill/món/tên và đơn giá snapshot lúc bán/số lượng; cùng món gộp một dòng |
 | `tien_trinh_bep` | Một hàng/bill thanh toán: liên kết, mốc nhận/xong và dấu kết thúc/phiên bản theo migration |
 
-`private.app_roles` là kỹ thuật phân quyền `pos`, `kitchen`, `admin`, **không bảng nghiệp vụ thứ sáu**, không database thứ hai. Hosted project `lotjzhpkjjegffhrqvbw` là database duy nhất. `TheRung`, `LenhHeThong`, `CauHinh` cũ không phải bảng hoạt động. Thiết kế dock duyệt 16/11/2026 chọn Supabase làm đường lệnh, nhưng chưa thiết kế/hiện thực nơi lưu lệnh, bảng/RPC hoặc migration mới; năm bảng trên vẫn là schema thực tế.
+`private.app_roles` là kỹ thuật phân quyền `pos`, `kitchen`, `admin`, **không bảng nghiệp vụ thứ sáu**, không database thứ hai. Hosted project `lotjzhpkjjegffhrqvbw` là database duy nhất. `TheRung`, `LenhHeThong`, `CauHinh` cũ không phải bảng hoạt động. Hai bảng dock legacy là kỹ thuật, không thay năm bảng nghiệp vụ hoặc bảy RPC nghiệp vụ hiện có.
 
 ### Snapshot, định danh và nháp
 
@@ -36,7 +38,7 @@ Java gửi tên/đơn giá lúc bán và backend giữ snapshot; đổi giá/ẩ
 | Hoàn tất | Bếp đã xong, thu ngân chủ động giao món/hoàn tất; bill + dấu kết thúc nguyên tử, không trả thẻ gate |
 | Menu/danh mục | RPC admin hạn quyền, không phiên thu ngân tự sửa menu |
 
-Chữ ký/tên hàm thực tế theo migration, không giả thêm RPC cấp/gọi/dừng/trả hoặc hủy paid. Không nhiều REST writes thay transaction hoặc giữ transaction chờ Android/thiết bị.
+Chữ ký/tên bảy RPC nghiệp vụ theo migration; không thêm lệnh dock vào chúng hoặc tạo RPC hủy paid. Bốn RPC dock simple là hợp đồng riêng ở15 §8. Không nhiều REST writes thay transaction hoặc giữ transaction chờ Android/thiết bị.
 
 Android projection mã đơn/tên snapshot/số lượng/ghi chú, không tiền/giá/secret/Bill thô; nhận/xong qua RPC, không UPDATE trực tiếp. Một chu kỳ UI POS–bếp–POS đã được người dùng xác nhận; [mục 11 — bằng chứng và giới hạn](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận). Không DB/Room/offline queue/durable recovery. Happy path không chứng minh lifecycle/offline/rotation/retry trùng hoặc gỡ đơn ended.
 
@@ -46,13 +48,17 @@ Postgres Changes chỉ `tien_trinh_bep`, INSERT/UPDATE gồm ended; không filte
 
 Public publishable key có trong cấu hình Java/dùng chung; nghiệp vụ phải có user JWT, grants/RLS/RPC và `private.app_roles`. Không `service_role`/secret trong desktop/mobile. Mật khẩu/token/phiên Auth RAM, ảnh local/cấu hình client không nguồn dữ liệu bán offline.
 
-### Dock/thẻ tương lai: RAM vận hành và hợp đồng lệnh Supabase
+### Dock đơn giản: hai bảng mới, giữ dữ liệu legacy
 
-Thiết kế 16/11/2026 có đúng hai thẻ con; Java giữ chọn/phân bổ sau thanh toán và bếp nhận. Mã thẻ/khe cố định, lần cấp, thứ tự gọi–dừng–gọi lại, ID/payload/deadline và dedup vận hành ở RAM. Retry cùng payload trong phiên; restart mất dữ liệu, không durable/exactly-once/recovery tự động. Cấp vật lý chưa rõ giữ/chặn thẻ kiểm tra thủ công, không tự cấp lại hoặc giải phóng từ trạng thái boot.
+Theo [15 §3–8](15_Dac_Ta_Dock_Don_Gian.md), Java chọn vòng giữa hai khe đủ điều kiện khi nhân viên bấm Cấp; chỉ cho bill đã thanh toán, chưa kết thúc và bếp đã nhận. Gọi nghiệp vụ do nhân viên bấm sau bếp xong; Dừng không cần bếp xong. Panel Thử gọi1/2 không cần bill khi thẻ không gắn đơn; Dừng theo ID vẫn dùng được khi có đơn. Thanh toán giữ `ma_the=NULL`; liên kết nằm trong bảng mới, không sửa bill/RPC thanh toán.
 
-Đường lệnh được duyệt là **Supabase → ESP32 dock → UART → STM32 dock**, thay MQTT. Transport, xác thực thiết bị/RLS, payload, ACK/kết quả/retry/reconnect và nơi lưu lệnh nếu cần còn phải thiết kế riêng; chưa có bảng/cột/RPC/migration mới. Không cấm trước một phương án lưu lệnh Supabase tương lai, nhưng không vẽ nó như dữ liệu đang tồn tại hoặc suy ra durable recovery cho phân bổ RAM. Không `service_role` trên ESP32.
+`dock_cards_simple` giữ physical snapshot từng thẻ, freshness, calibration, liên kết bill/CAP và `needs_check`. `dock_commands_simple` giữ UUID, order, card, CAP/CALL/STOP, bill nullable, TTL10giây và receipt QUEUED/SENT/DONE/FAILED/UNKNOWN/EXPIRED. Không session/epoch/allocation/owner lease hoặc bảng pairing. Bốn RPC cố định: `rpc_dock_simple_submit`, `rpc_dock_simple_fetch`, `rpc_dock_simple_report`, `rpc_dock_simple_confirm_card`; SELECT có RLS, không client raw write. Chữ ký/quyền/locking/payload theo15 §8, không thiết kế bản song song tại đây.
 
-Trả thẻ dựa chuyển ổn định vắng→có ở khe của thẻ đã cấp, ngoài chu kỳ servo, không cần bấm nút; có sẵn lúc boot không phải trả. Chủ thể ghi nhận và tuyến ACK logic trả còn chờ hợp đồng Supabase, không khẳng định ACK Java RAM hay cloud commit đã hiện thực. Chi tiết vật lý ở [06](06_Dock_The_Rung.md), giao tiếp ở [07 §12.3](07_Giao_Tiep_He_Thong.md#123-dock-qua-supabase--thiết-kế-duyệt-16112026).
+ESP32 polling khoảng1giây, cầu nối Supabase↔UART ASCII v2; STM32 tự STATUS hai STM8 fixed ID1/2 qua RFv4, không BIND/RELEASE. Thiếu thẻ2 không khóa thẻ1. ACK truyền thông không là receipt cơ khí; SENT không được fetch/replay để chạy lại. CAP không rõ giữ mapping và `needs_check` riêng khe, CALL/STOP unknown không khóa toàn dock. RAM cache không bảo đảm exactly-once qua reset.
+
+CAP DONE chỉ xong chu kỳ servo, Chờ lấy thẻ không deadline. Proof picked_up_cap_id chỉ khớp CAP đã SENT khi STM thấy cạnh rút thực tế, không suy từ boot ABSENT/raw presence; null/stale report không xóa proof. Mọi đặt vào khe đều STOP kể cả boot/không CAP, nhưng clear mapping trả phải sau lấy rồi đặt lại ngoài chu kỳ/khớp CAP. Mọi clear/replace mapping clear proof nguyên tử. Không RETURN_ACK, không free từ LOW boot/hết rung/DONE; confirm ngoại lệ CAS sau kiểm thực tế, trả không auto complete/hoàn tất không gate trả.
+
+Migration tiến mới phải giữ business rows/schema/bảy RPC/grants/sequence/publication và legacy rows; không migrate lệnh cũ vào queue mới. Cutover riêng dừng client/firmware dock cũ, đối soát CAP cũ chưa rõ rồi thu hồi EXECUTE authenticated trên đúng chín RPC dock cũ, không drop định nghĩa/dữ liệu. Hosted apply/provision cần review, kế hoạch backup miễn phí hoặc ngoại lệ mới và quyền riêng; ngoại lệ đợt cũ không áp dụng tự động. Device riêng không thuộc app_roles, chỉ own dock, không đọc/gọi nghiệp vụ; không service_role trên client.
 
 ### Dữ liệu thanh toán Java–ESP32 đã hiện thực 04/11
 
@@ -62,7 +68,7 @@ Trả thẻ dựa chuyển ổn định vắng→có ở khe của thẻ đã c�
 - Dấu chống dùng lại là tài khoản + ID giao dịch SePay v1 dạng chuỗi chữ số, **so/sắp theo giá trị số**, không UUID v2, số tiền hay ngày giờ. `account_number` là chuỗi chữ số giữ số 0 đầu, không UUID/ID nội bộ tài khoản. Tiền `.00` parse exact thành VND nguyên; bank date giờ Việt Nam → UTC chỉ audit, không bank-date >= opened_at gate. Không lưu/kiểm chứng nội dung hoặc danh tính người gửi.
 - Baseline latest1 xác minh account/history, empty → API_ACCOUNT_UNVERIFIED. Đọc bù since_id inclusive/limit64, baseline phiên cố định, fail-closed khi saturation/body/event tràn. ID mới không chứng minh tiền vừa chuyển: người dùng chấp nhận cả tiền người khác và khoản ngân hàng cũ mới đồng bộ thành ID sau baseline có thể ghép nhầm.
 - ESP32 NVS lưu Wi-Fi/Bearer User API token/account_number và mốc audio; baseline/phiên/dedup/event chờ ACK của ESP32 chỉ RAM, snapshot bill/UUID chỉ ở RAM Java. Không cơ sở dữ liệu giao dịch thứ hai. Mốc audio không phải RPC receipt hoặc bảo đảm âm thanh exactly-once sau mất điện.
-- RAM tải API/MP3 hữu hạn và tái sử dụng, không lịch sử ngân hàng bền/LittleFS. TLS API và tải/phát MP3 tuần tự dưới mutex, UART/event không đợi playback; giới hạn scratch/JSON/MP3 theo [kiến trúc](04_Kien_Truc_He_Thong.md#52-uarttft-loa-tích-hợp-đã-có-mã-và-dock-tiếp-tục-hoãn)/08.
+- RAM tải API/MP3 hữu hạn và tái sử dụng, không lịch sử ngân hàng bền/LittleFS. TLS API và tải/phát MP3 tuần tự dưới mutex, UART/event không đợi playback; giới hạn scratch/JSON/MP3 theo [kiến trúc](04_Kien_Truc_He_Thong.md#52-uarttft-và-loa-giữ-nguyên-dock-theo15)/08.
 - Không lưu transaction SePay, token, Wi-Fi, log thiết bị hoặc queue phần cứng vào năm bảng Supabase; không thêm bảng/cột/RPC. Android không nhận token hoặc dữ liệu ngân hàng.
 - Restart mất bằng chứng session thì chặn auto, không lấy bản ghi mới nhất tự rematch; kiểm tra thủ công trước baseline mới. Không durable dedup/khôi phục tự động qua restart. Lưu phương thức/đối soát lịch sử nếu cần về sau phải có đặc tả schema riêng, không ngầm coi đã có.
 

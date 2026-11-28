@@ -1,0 +1,76 @@
+Dock simple implementation (doc15, UART ASCII2).
+
+Production inputs remain in ignored config_local.h: Wi-Fi, Supabase HTTPS
+origin/public key, dedicated device Auth credentials and fixed DOCK_ID.
+The existing config.example.h is unchanged; no additional credentials needed.
+Never print/read back local credentials or distribute the compiled firmware:
+the target artifact embeds the real user configuration, NOT a test fixture.
+
+dock_wire.h and dock_bridge.h are bounded native C++17 without Arduino.
+dock_rpc.h shares the actual flat fetch/report/bootstrap codec with host tests
+using the pinned ArduinoJson dependency. UUID JSON is canonical36; UART is
+lowercase32. command_order is decoded from decimal string without floating point.
+
+UART2 GPIO16 RX/GPIO17 TX at115200/8N1; UART0 logs only. Independent RTOS
+workers prevent HTTP/TLS backoff from blocking UART/STOP. Eight bounded command
+slots, queue-space check before fetch, 300ms/three identical transmissions,
+immutable expiry, 30s result timeout. Pending CAP does not block STOP fetch.
+
+Startup SELECTs own SENT rows and reports UNKNOWN/ESP_RESTART until drained,
+never sending them to UART. There are no session/lease/bind/recovery RPCs.
+Only simple_fetch and simple_report RPCs are device-callable; submit/confirm
+remain POS operations. Status is null before initial STAT or after3s silence.
+Report ACKs are per item, including rejected receipt retirement. Returns use
+the original CAP ID and never generate a UART return ACK.
+
+STAT requires exactly14 body fields, ending returned1|returned2|taken_mask.
+The taken mask is0..3 (bit0 card1/bit1 card2), and each set bit requires that
+card's nonzero CAP UUID. Old13-field STAT frames are rejected, not guessed.
+Every fresh status card includes picked_up_cap_id: canonical36 current CAP UUID
+only when its taken bit is set, otherwise JSON null. Pickup adds no RPC argument,
+event or UART ACK. CAP DONE means the finite servo cycle ended, not human pickup;
+the bridge keeps reporting a fresh waiting/pickup snapshot without a human timer.
+
+Verification is local only; builds do not prove electrical/mechanical behavior.
+No automatic upload, hosted apply, serial monitor or board reset is performed.
+
+Network stack fix (20/11): do not keep an 8193-byte RPC retry copy on the
+16 KiB dock-network stack. Auth POST uses the existing response buffer as
+outbound scratch until POST returns; the serialized RPC stays in requestBody_.
+After refresh, parse that body read-only into the JSON arena before serializing
+the retry into the same request buffer. This prevents overlapping JSON strings,
+keeps command IDs/results unchanged, and still nulls stale status before retry.
+No larger task stack, new allocation, UART replay or TLS bypass was added.
+
+Network scheduling/TLS diagnosis (20/11):
+The network worker stays on core0 but runs at tskIDLE_PRIORITY. Preemptive
+equal-priority time slicing is a build-time requirement, so CPU-heavy library
+work cannot exclusively displace IDLE0. UART stays core1/priority3. Watchdog,
+TLS verification, credentials and stack size remain enabled. TCP/HTTP I/O
+timeouts are5s; TLS handshake now has its own15s budget (see below).
+The Arduino SDK already delays2 ticks on TLS WANT_READ/WANT_WRITE; do not
+describe its handshake as an unconditionally non-yielding loop.
+
+Startup logs core/priority and stack minimum. Auth logs epoch/free heap/largest
+block/stack before TLS; transport failures add operation, elapsed milliseconds,
+numeric lastError and its fixed SDK description. Stack figures are bytes on
+this ESP32 port. No URL, request/response body, password, key or JWT is logged.
+Diagnostic formatting uses a bounded stack buffer, not a new heap allocation.
+These diagnostics distinguish resource/clock/certificate errors when the SDK
+provides a specific code; generic-1 still does not identify TCP vs handshake
+timeout. Board logs remain necessary; a local build cannot prove TLS readiness.
+
+HTTPS lifetime fix after the same failure on a second Wi-Fi network:
+Worker owns one WiFiClientSecure and one HTTPClient for the same configured
+origin. Keep-alive is enabled; a fully consumed response may retain the socket,
+but failed/oversized/partial responses and Wi-Fi loss close it. No failed POST
+is automatically replayed. Redirects stay disabled and TLS verification stays on.
+Handshake budget is15s; TCP connect/read/write budgets remain5s, not a promised
+5s total request deadline. This is a bounded crypto/network allowance, not proof
+that a generic TLS-1 error was a timeout.
+
+SDK connect is prepared before request serialization. encodeRequest rechecks
+STAT age at that point, so a slow handshake cannot refresh a stale physical
+snapshot: status older than3s becomes null while receipt/return UUIDs survive.
+Logs show handshake_s=15, a connected line for a new TLS connection, and
+phase=CONNECT versus phase=HTTP on failure; no credentials or bodies are logged.

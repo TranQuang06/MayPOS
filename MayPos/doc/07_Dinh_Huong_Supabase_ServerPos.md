@@ -2,6 +2,8 @@
 
 [Chỉ mục](README.md) · [Database/schema/setup](../supabase/README.md) · [API](04_Du_Lieu_Va_Giao_Tiep.md).
 
+**Bổ sung dock chốt18/11/2026:** [root14 §9–10](../../doc/14_Dac_Ta_Trien_Khai_Dock_STM32_ESP32_Java.md) là thiết kế đích hai bảng kỹ thuật/RPC/sequence mới, Auth thiết bị riêng và ACK trả Supabase; thay §7 MQTT/Java RAM và các đoạn cấm schema dock như phương án tương lai. Không sửa migration fresh-install, năm bảng/RPC cũ hoặc gán device vào app_roles. Đây chưa là thay đổi đã apply; hosted có data, chỉ triển khai migration additive sau kiểm drift/backup/review và được phép riêng.
+
 Các lựa chọn kỹ thuật được người dùng ủy quyền trong giai đoạn docs/database trước apps đã được triển khai thành schema và source Java–Android. Project hosted lotjzhpkjjegffhrqvbw có migration/ba roles/email confirmed và public config. Hiện kiểm chứng từ hai app đã có, không hỏi lại hoặc xây lại các lựa chọn đã chốt; phần chưa được quan sát theo [file05 §9–10](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#10-checklist-nghiệm-thu-phần-mobile-còn-lại).
 
 **Nghiệm thu mới nhất:** người dùng xác nhận một chu kỳ UI bình thường Java “Xác nhận nhận tiền” → bếp tự động cập nhật đơn → bếp “Làm xong” → Java “Đã giao món, hoàn tất”. Happy path POS–bếp–POS cơ bản đã được chấp nhận; không phải trợ lý chạy lại và không có mã đơn được cung cấp. Xem [file05 §11](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#11-chu-kỳ-pos-bếp-pos-đã-được-người-dùng-xác-nhận); không yêu cầu đăng nhập/lặp chu kỳ để xác minh. Raw protocol/reconnect, vòng đời, retry và toàn bộ UI vẫn không được suy ra từ kết quả này.

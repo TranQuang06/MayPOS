@@ -2,7 +2,9 @@
 
 [Chỉ mục](README.md) · [Quyết định](03_Quyet_Dinh_Da_Chot.md) · [Kế hoạch](12_Ke_Hoach_Tich_Hop_Danh_Gia.md)
 
-Cập nhật tài liệu 11/11/2026; kết quả cutover ghi nhận ngày 10/11 tại [nhật ký §19](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026), không phải lượt thử mới. Giữ ONLINE/hosted Supabase/năm bảng/Auth/RPC, một POS/một bếp, không dock. SePay User API v1/UART revision 2 đã có source, build/nạp và API/audio thật; người dùng xác nhận một khoản chuyển mới → loa đọc → Java tự thanh toán → bếp nhận. Không còn gap happy path cơ bản này; vẫn thiếu bằng chứng riêng các trường hợp lỗi/giới hạn bên dưới. §16–18 là lịch sử, không tự đổi schema/RPC/Android hoặc yêu cầu lặp lại chu kỳ để xác minh.
+**Dock19/11/2026:** [15](15_Dac_Ta_Dock_Don_Gian.md) đã chốt bản đơn giản, chưa có code/chưa apply. [14](14_Dac_Ta_Trien_Khai_Dock_STM32_ESP32_Java.md) chỉ giữ lịch sử source/build/tests cũ. Baseline legacy hai bảng/chín RPC/epoch sequence đã hosted apply/provision và người dùng thử một thẻ, chưa nghiệm thu; không đưa trở lại thành việc “chưa apply” hoặc suy thành PASS bản mới.
+
+Cập nhật bằng chứng thanh toán giữ ngày11/11/2026; kết quả cutover ngày10/11 tại [nhật ký §19](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026), không phải lượt thử mới. Giữ ONLINE/hosted Supabase/năm bảng/Auth/bảy RPC nghiệp vụ, một POS/một bếp. SePay User API v1/UART revision2 đã có source, build/nạp và API/audio thật; người dùng xác nhận khoản chuyển mới → loa đọc → Java tự thanh toán → bếp nhận. Vẫn thiếu proof riêng lỗi/giới hạn bên dưới. §16–18 là lịch sử, không tự đổi thanh toán/Android hoặc yêu cầu lặp lại chu kỳ để xác minh.
 
 ## 16. Việc hiện tại cần làm rõ/hoàn thành
 
@@ -44,22 +46,25 @@ Public API key đã có trong cấu hình Java/dùng chung; không cần xin l�
 
 Nguồn hiện hành: [07 — giao thức UART](07_Giao_Tiep_He_Thong.md#125-javaesp32-loa-hợp-đồng-uart-v2-cho-sepay-v1), [08 — hợp đồng loa](08_Loa_Chuyen_Khoan.md), [nhật ký §19 — kết quả từng lớp](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026) và source được dẫn tại đó; không phải `.ino` có `transactions[0]`, dedup theo ngày, `Audio.connecttospeech` hoặc TFT. TLS xác minh root bundle/dechunk, ESP8266Audio 1.9.7 giải mã MP3 hữu hạn trong RAM, không LittleFS. Cơ chế/timing/chân không tự chứng minh mọi trường hợp thực tế. Kế hoạch còn lại tại [12](12_Ke_Hoach_Tich_Hop_Danh_Gia.md).
 
-## Dock/RF/thẻ tương lai và kiểm chứng TFT riêng
+## Dock đơn giản đã chốt và kiểm chứng TFT riêng
 
-Đã chốt ngày16/11/2026, không hỏi lại: **đúng hai thẻ con**, STM32F103C8T6 dock, một nRF24L01+ SPI1; PA0/PA1 gọi từng thẻ, không nút xác nhận trả. PB10/PB11 active-low xác nhận chuyển ổn định vắng→có khi thẻ đã cấp và ngoài chu kỳ servo; boot có thẻ không tự trả/giải phóng. LED PB12/PB13, buzzer PA8 qua transistor, hai servo độc lập PB6/PB7 TIM4 dùng chung chu kỳ. ESP32 dock riêng nhận lệnh từ Supabase, UART2 GPIO16/17 nối USART1 PA9/PA10; thay yêu cầu MQTT. Chi tiết chân/nguồn tại [06](06_Dock_The_Rung.md), điện UART/module tại [07](07_Giao_Tiep_He_Thong.md#123-dock-qua-supabase--thiết-kế-duyệt-16112026). Đây là thiết kế, chưa chứng minh firmware/cơ khí.
+Nguồn hành vi duy nhất là [15](15_Dac_Ta_Dock_Don_Gian.md): giữ CAP bằng servo/CALL/STOP, Gọi do nhân viên Java bấm, hai STM8 fixed ID1/2 tự link. Không pairing/BIND/RELEASE, epoch/allocation, owner lease, phiên cloud hoặc start/prepare/activate. Thẻ2 vắng không chặn thẻ1. ESP32 riêng chỉ polling Supabase↔UART ASCII v2; STM32 tự RFv4, servo/cảm biến/nút nonblocking. Hai bảng mới `dock_cards_simple`/`dock_commands_simple` và bốn RPC simple đã có source/local proof tại15 §11, chưa hosted apply; không hỏi lại chọn schema/transport. Còn quyền cutover và kiểm chứng phần cứng, không phải triển khai lại từ đầu.
 
-| Nhóm | Điểm còn phải chốt/kiểm chứng |
+Giữ chân/điện ở [06](06_Dock_The_Rung.md): STM32F103C8T6, nRF SPI1, PA0/PA1 gọi fixed ID, PB10/PB11 active-low, PB6/PB7 servo TIM4 period20ms, PB12/PB13 LED, PA8 active buzzer qua transistor; UART USART1 PA9/PA10↔ESP UART2 GPIO16/17. Thẻ STM8S103F3P6 giữ PD4 dừng, PD3 NPN chung motor/còi, PC3 WS2812B, SPI PC5/6/7, CSN PC4/CE PD2, SWIM/NRST; pin1S/báo pin phần cứng, không thêm ADC. Nhịp200/200ms, hard cap30giây, gọi đang rung không gia hạn, resetOFF.
+
+| Nhóm | Việc còn triển khai/kiểm chứng, không phải lựa chọn lại |
 |---|---|
-| Supabase dock | Transport, nơi lưu lệnh nếu cần, xác thực thiết bị/RLS, payload/version, chủ thể/tuyến ACK và kết quả, retry/timeout/reconnect; chưa bảng/RPC/migration mới, không `service_role` trên ESP32 |
-| Payload/lần cấp | Field/version/cách sinh nhận diện lần cấp và mốc gọi đầu khi phản hồi muộn; giữ thứ tự chung gọi–dừng–gọi lại, dedup RAM. Cách gộp nút gọi cục bộ vào thứ tự điều khiển từ xa còn phải chốt |
-| Servo/cơ khí | Model servo cụ thể, hành trình/cơ cấu, góc và độ rộng xung hiệu chuẩn từng kênh, giới hạn an toàn và timeout rời khe; chu kỳ thường 50 Hz, không dùng góc/xung chưa đo như kết quả đã chốt |
-| Công tắc/nút | Thời gian debounce, độ ổn định lắp đặt/chuyển trạng thái và xử lý nhiễu; công tắc không nhận diện thẻ, không phân biệt đứt dây với vắng thẻ |
-| UART dock | Framing/version/kiểm lỗi/timeout và thử mất nối/nạp riêng; 115200/8N1 là đề xuất, chân16/17 cần module WROOM-32/DOIT không PSRAM phù hợp, không mặc định WROVER |
-| RF/thẻ | Model MCU thẻ con nếu chưa chọn, địa chỉ/kênh/tốc độ/tầm hoạt động/timeout/retry, nhịp/thời lượng rung và nguồn/sạc thẻ |
-| Nguồn dock | Công suất/đường cấp servo, lọc/tụ và nhiễu khi hai servo/RF/buzzer hoạt động; không đồng nhất buzzer dock với MAX98357A/loa thanh toán |
-| TFT/UART | [Firmware v3](../STM32_HienBill/STM32F103_HienBill_v3/README.md), wire1 giữ CRC/ACK và discovery riêng. Cần thử board thật, cắm/rút/đổi COM, ảnh panel/độ ổn định; không mở lại geometry hoặc chọn COM7 |
+| SQL/Auth/cutover | Migration tiến mới cho hai bảng/bốn RPC simple; upgrade local có business+legacy rows, giữ năm bảng/bảy RPC/grants/sequence/publication. Dừng dock cũ, đối soát CAP cũ, chỉ retire EXECUTE authenticated chín RPC dock cũ; không drop/replay dữ liệu. Hosted cần review/drift/backup miễn phí hoặc ngoại lệ mới và quyền riêng |
+| Java/nghiệp vụ | Cấp bill paid/chưa ended/bếp đã nhận; Gọi thủ công sau bếp xong, Dừng không cần bếp xong. Panel Thử gọi1/2 billNULL khi không gắn khách, Dừng theo ID; bỏ UI/caller start/prepare/activate và khóa toàn dock |
+| Servo/cơ khí | Đo xung/hold/retract/settle từng khe, bỏ exit_timeout; calibrated=false trước đo. Một chu kỳ dưới29000ms rồi PWM OFF/DONE, Chờ lấy thẻ không deadline. User xác nhận công tắc chỉ hở khi rút, cần kiểm thực tế; không đẩy lại khi chưa lấy/unknown |
+| Công tắc/nút | Debounce sensor30ms/nhả PD4 20ms đã chọn; cần thử lắp đặt/nhiễu. Công tắc không nhận diện thẻ hoặc phân biệt đứt dây với vắng; local CALL không đòi OUT/cloud |
+| UART/RF | Thay đồng bộ UART ASCIIv2 CRC16/UUID và RFv4 fixed ID theo15 §6–7; không fallback phiên cũ. Thử CRC/overflow/retry/STOP ưu tiên, tự STATUS từng thẻ, mất thẻ2/reset, reply RF thật và motor |
+| Reset/return | ESP không replay SENT; UNKNOWN CAP giữ mapping/needs_check riêng khe, không khóa vì CALL/STOP unknown. Return báo UUID CAP qua STAT, cloud clear đúng ID không RETURN_ACK xuống STM. Confirm CAS là ngoại lệ sau kiểm thực tế, không mandatory boot |
+| Điện/LED/thẻ | Đối chiếu rail STM8/WS2812B/ngưỡng DATA, đo timing/nguồn/motor/còi/nút dưới RF; giữ driver TIM2. Không bịa điện áp, calibration hoặc màu để pair |
+| Nguồn dock | Đo stall servo/đường cấp/lọc/tụ/nhiễu; không lấy từ GPIO/rail MCU, không đồng nhất buzzer với MAX98357A loa |
+| TFT/UART riêng | [Firmware v3](../STM32_HienBill/STM32F103_HienBill_v3/README.md), wire1/discovery giữ nguyên. Cần board/cắm-rút/ảnh panel riêng; không mở lại geometry hoặc COM7 |
 
-Phân bổ/lần cấp/dedup vận hành vẫn RAM: restart không durable/exactly-once, không tự cấp/giải phóng, vật lý chưa rõ phải chặn và kiểm tra thủ công. Không recovery engine bắt buộc. Hợp đồng lưu/chuyển lệnh Supabase tương lai vẫn được phép thiết kế, không bị cấm bởi giới hạn RAM này và không được coi đã có.
+Không còn câu hỏi chức năng dock trong phạm vi15. Chỉ hỏi user nếu cần đổi chức năng/chân/luồng tiền ngoài hợp đồng hoặc lựa chọn quyền/backup cho lượt hosted tương lai; không dựng thêm thủ tục đăng ký. Source/proof RFv3 và dock14 thuộc bản legacy, không chứng minh RFv4/simple hoặc nghiệm thu vật lý.
 
 ## Giới hạn và cách dùng
 

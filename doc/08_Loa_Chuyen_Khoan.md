@@ -12,7 +12,7 @@ Cập nhật tài liệu **11/11/2026** theo cutover và kiểm chứng ngày 10
 - Không yêu cầu khách nhập mã bill/nội dung đối chiếu. `session_id` UART và định danh giao dịch SePay chỉ là nhận diện kỹ thuật, không phải mã bill khách phải nhập.
 - **Rủi ro được người dùng chấp nhận:** tiền của người khác hoặc tiền thực tế cũ được SePay đồng bộ trễ thành ID mới sau baseline có thể bị ghép vào bill. So số tiền/ID không chứng minh người chuyển, mục đích hoặc thời điểm chuyển thực tế. Một bill chờ chỉ giảm nhầm, không loại bỏ rủi ro.
 - Sau giao dịch hợp lệ, Java lưu bill/chi tiết/tiến trình bếp bằng RPC nguyên tử hiện có. Chỉ khi lưu thành công mới báo thanh toán thành công và mở giỏ mới; Android nhận đơn theo luồng hiện có. ESP32 không gửi trực tiếp tới bếp hay Supabase.
-- Không thay đổi nghiệp vụ giao món/hoàn tất, không mở dock/RF/thẻ hoặc thanh toán offline.
+- Tích hợp loa không thay đổi nghiệp vụ giao món/hoàn tất, không điều khiển dock/RF/thẻ hoặc thanh toán offline. Dock là khối riêng theo [15](15_Dac_Ta_Dock_Don_Gian.md), không thay luồng loa/thanh toán này.
 
 ## 2. Phần cứng và phân công
 
@@ -25,7 +25,7 @@ Cập nhật tài liệu **11/11/2026** theo cutover và kiểm chứng ngày 10
 
 Không có TFT hoặc QR trong **khối loa**. Không bỏ/sửa khối STM32/TFT hiển thị bill; ESP32 loa không phải ESP32 dock. Mốc phần cứng là [bản thử đã chạy được](../TaiLieu/Test_LoaESP32/AI_CONTEXT_CHUYEN_KHOAN.md): `esp32doit-devkit-v1`, ESP32 thường 4 MB, không PSRAM, UART0 RX3/TX1, **GPIO25 → DIN, GPIO26 → BCLK, GPIO27 → LRCLK**, MAX98357A VDD +5 V/GND chung. Bản tích hợp giữ ESP8266Audio hỗ trợ ESP32; không đổi board thành ESP8266. SD/GAIN/đầu ra cầu theo README firmware; người dùng đã nghe tone/hai câu TTS của bản tích hợp, chưa đo điện/âm lượng.
 
-Phân biệt theo thiết kế dock duyệt 16/11/2026: **ESP32 dock riêng** lấy lệnh từ Supabase và dùng UART2 GPIO16/17 nối USART1 PA9/PA10 của STM32 dock. ESP32 loa trong tài liệu này vẫn lấy SePay, phát I2S và nối Java qua UART0 GPIO1/3; không dùng chung board, chân hoặc vai trò với dock. Chân16/17 chỉ áp dụng module classic WROOM-32/DOIT không PSRAM phù hợp, không mặc định cho WROVER. Xem [07 §12.3](07_Giao_Tiep_He_Thong.md#123-dock-qua-supabase--thiết-kế-duyệt-16112026).
+Phân biệt theo [hợp đồng dock đơn giản chốt19/11/2026](15_Dac_Ta_Dock_Don_Gian.md), **source/local proof tại15 §11, chưa hosted apply/nạp**: ESP32 dock riêng chỉ cầu nối Supabase↔UART2 GPIO16/17↔STM32 dock USART1 PA9/PA10; STM32 quản lý hai STM8 ID cố định, không pairing. ESP32 loa ở đây vẫn lấy SePay, phát I2S và nối Java qua UART0 GPIO1/3; không dùng chung board/chân/vai trò/giao thức với dock. GPIO16/17 chỉ áp dụng classic WROOM-32/DOIT không PSRAM phù hợp, không mặc định WROVER. Xem [07 §12.3](07_Giao_Tiep_He_Thong.md#123-dock-đơn-giản--hợp-đồng-chốt-19112026); không thay UART loa JSON-LF revision2/TFT binary1/discovery hiện có.
 
 ## 3. SePay và mã tham khảo
 

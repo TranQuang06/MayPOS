@@ -2,6 +2,8 @@
 
 [Chỉ mục](README.md) · [Context ứng dụng](POS_Java_App_Context.md) · [Triển khai database](../supabase/README.md)
 
+**Ưu tiên mới18/11/2026:** [root14](../../doc/14_Dac_Ta_Trien_Khai_Dock_STM32_ESP32_Java.md) được người dùng chốt cho firmware dock STM32/ESP32 và sửa Java. Thay phạm vi dock còn hoãn/MQTT/không DB bên dưới; cho thiết kế migration additive hai bảng kỹ thuật, không đổi năm bảng nghiệp vụ/RPC hiện có. Viết code/SQL local không phải quyền apply hosted hoặc nạp board; DB đã có data, phải tuân14 §10. Không sửa Android/tiền/loa/TFT hoặc chạy lại giao dịch đã xác nhận.
+
 ## 1. Nhiệm vụ đã thay đổi
 
 Đề tài vẫn là **“Nghiên cứu và phát triển hệ thống máy POS tích hợp loa thông báo chuyển khoản và thẻ rung cho mô hình tự phục vụ trong ngành F&B”**. Java/Android/database đã triển khai, không xây lại. UART/TFT đã mở từ 19/10/2026; MQTT/dock/RF/thẻ vẫn hoãn. Quyền chỉ tài liệu ở checkpoint trước đã được thay bằng quyền triển khai Java/ESP32; không mở SQL/Android hoặc ghi hosted.

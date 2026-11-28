@@ -227,7 +227,7 @@
 		(in_pos_files yes)
 		(duplicate_pin_numbers_are_jumpers no)
 		(property "Reference" "u"
-			(at -3.556 7.366 0)
+			(at -8.382 8.89 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -246,11 +246,10 @@
 				)
 			)
 		)
-		(property "Footprint" "stm8s103f3p6_Footprints:STM32F103C8T6_Footprint"
-			(at 8.89 0 0)
+		(property "Footprint" "stm8s103f3p6_Footprints:STM32F103C8T6"
+			(at 10.922 7.112 0)
 			(show_name no)
 			(do_not_autoplace no)
-			(hide yes)
 			(effects
 				(font
 					(size 1.27 1.27)

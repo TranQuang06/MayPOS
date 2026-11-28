@@ -2,9 +2,11 @@
 
 [Chỉ mục](README.md) · [Quyết định](03_Quyet_Dinh_Da_Chot.md) · [Điểm mở](10_Diem_Chua_Chot.md)
 
-Cập nhật tài liệu 11/11/2026; bằng chứng cutover ghi nhận ngày 10/11 tại [nhật ký §19](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026), không phải lượt PASS mới. Hosted Supabase/Java/Android hiện có, không dock. SePay User API v1/UART revision 2 đã build/nạp và thử API/audio thật; người dùng xác nhận khoản chuyển mới → loa đọc → Java tự thanh toán → bếp nhận. §16–18 giữ lịch sử. Ma trận là tiêu chí, không tự coi mọi dòng PASS từ happy path; không chạy lại chu kỳ đã xác nhận chỉ để xác minh.
+**Kế hoạch dock19/11/2026:** source đã triển khai theo [15](15_Dac_Ta_Dock_Don_Gian.md), build/local proof tại15 §11; chưa hosted apply/nạp/nghiệm thu phần cứng. [14](14_Dac_Ta_Trien_Khai_Dock_STM32_ESP32_Java.md) chỉ là lịch sử. Legacy `dock_state`/`dock_commands`, epoch sequence/chín RPC đã hosted apply/provision; người dùng đã thử một thẻ nhưng chưa nghiệm thu. Không lặp lại để “xác nhận”, không chuyển proof legacy thành PASS simple.
 
-Cập nhật thiết kế dock ngày16/11/2026: hai thẻ con đã duyệt theo [06](06_Dock_The_Rung.md), nhưng ứng dụng hiện tại vẫn không dock. Mục18.4 là kế hoạch kiểm chứng tương lai, không kết quả firmware/cơ khí.
+Bằng chứng thanh toán giữ ngày10/11 tại [nhật ký §19](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026), không lượt PASS mới. Hosted Supabase/Java/Android, năm bảng/bảy RPC nghiệp vụ giữ nguyên. SePay User API v1/UART revision2 đã build/nạp/thử API/audio thật; người dùng xác nhận khoản chuyển mới → loa đọc → Java tự thanh toán → bếp nhận. §16–18 lịch sử. Ma trận là tiêu chí, không mọi dòng PASS và không yêu cầu chạy lại happy path.
+
+Đã triển khai migration/interface simple, fixture upgrade local có dữ liệu, STM8 RFv4, STM32 UART ASCIIv2/servo/RF và ESP32/Java bỏ caller cũ. Kết quả build/narrow tests/local integration/UI thật tại15 §11. Tiếp theo: review/drift/kế hoạch backup/quyền riêng cho hosted/cutover/nạp → thử phần cứng được phép. Điện/chân giữ [06](06_Dock_The_Rung.md); không tự SQL hosted/COM/flash hoặc ghi đơn thử.
 
 ## 18.0 Tiến độ/bằng chứng đã ghi nhận
 
@@ -33,7 +35,7 @@ Hai mốc USER-CONFIRMED khác phạm vi: thủ công cũ đủ chu kỳ POS–b
 4. Kiểm chứng UI Java còn lại khi nghiệm thu: admin/menu/danh mục/hiện–ẩn/ảnh local, lịch sử/ngày Việt Nam/chi tiết, giữ draft khi chuyển tiến độ, pending/unknown/idempotency.
 5. TFT hiện hành F103C8 v3/ST7789 240×320 theo [source/README](../STM32_HienBill/STM32F103_HienBill_v3/README.md); không F411/172×320. Từ11/11 Java tự nhận TFT/loa bằng nonce/type/UID/wire, mỗi role một handle trên COM bất kỳ; không chọn COM7 hoặc tắt TFT. Người dùng chọn thử/nạp board sau, không lấy ACK/ELF/mô phỏng làm ảnh panel hay PASS cắm-rút thật.
 6. Giữ cutover SePay User API v1/account_number và UART revision 2 theo [08](08_Loa_Chuyen_Khoan.md)/[07](07_Giao_Tiep_He_Thong.md#125-javaesp32-loa-hợp-đồng-uart-v2-cho-sepay-v1); §19 là nguồn bằng chứng hiện hành, §16–18 chỉ lịch sử. Không reset/nạp khi phiên đã có tiền chưa được đối chiếu an toàn. Kế hoạch còn lại là lỗi/giới hạn trong ma trận, không yêu cầu thử lại API/audio/happy path đã xác nhận; fixture không thay live.
-7. Triển khai dock theo thiết kế duyệt16/11: đúng hai thẻ, Supabase → ESP32 dock riêng → UART → STM32F103C8T6, không MQTT. Trước triển khai phải chốt hợp đồng transport/auth/RLS/payload/ACK/retry/reconnect, không tự thêm schema/RPC hoặc gate hardware vào app hiện tại. Phân bổ/dedup RAM không durable recovery; ma trận dưới là kế hoạch, không PASS.
+7. Triển khai dock đúng15: CAP servo/CALL/STOP, Java gọi thủ công, hai fixed ID tự link độc lập. Hai bảng/bốn RPC simple mới, không pairing/epoch/allocation/lease/phiên. Giữ legacy rows, không replay SENT/lệnh cũ; confirm CAS chỉ ngoại lệ CAP unknown riêng khe, không mandatory boot. Không thêm gate vào thanh toán/hoàn tất.
 
 Năm bảng và RPC thực tế đã có, không bắt đầu lại kế hoạch “thiết kế tám bảng/chọn hosted/Auth/client”. Nguồn: [migration](../MayPos/supabase/migrations/202610150001_menu_orders_kitchen.sql).
 
@@ -93,25 +95,32 @@ Khi được giao kiểm chứng riêng, ghi đầu vào, mốc mở/đóng phi�
 
 Đối chiếu [07](07_Giao_Tiep_He_Thong.md#125-javaesp32-loa-hợp-đồng-uart-v2-cho-sepay-v1)/[08](08_Loa_Chuyen_Khoan.md)/[điểm mở10](10_Diem_Chua_Chot.md); kết quả có thẩm quyền ở [§19](../MayPos/doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026). API/audio v2 lịch sử không chứng minh cutover; fixture không thay board/ngân hàng, Test_LoaESP32 không là toàn bộ ghép bill. Không dùng `.ino` cũ transactions[0]/dedup ngày/stream TTS làm chuẩn hoặc mặc định mọi dòng PASS.
 
-## 18.4 Tình huống dock/RF/thẻ tương lai
+## 18.4 Ma trận dock đơn giản — local proof theo15 §11, phần cứng chưa PASS
 
-Thiết kế duyệt16/11/2026, chưa firmware/physical PASS. Java chọn trong đúng hai thẻ, chỉ cấp sau thanh toán và bếp nhận; giữ ID/lần cấp/thứ tự/dedup RAM. Hợp đồng Supabase/ACK chưa chốt, không lấy delivery cloud/UART làm bằng chứng cơ khí hoặc RF.
+Baseline/proof cũ giữ tại14: source STM32/ESP32/Java/SQL, native/build/local UI; legacy hosted đã apply/provision/user thử một thẻ, chưa nghiệm thu. Thẻ18/11 RFv3: native C ID1/2 kiểm nhịp/hard cap/duplicate/deadline/wrap/nút/release/cache/mất link/reset, Cosmic HEX/S19/ELF bốn tổ hợp ID/config; card1 Debug flash span4992byte, Release4755byte, RAM tĩnh228byte không gồm stack. Đây chỉ là lịch sử RFv3, không chứng minh RFv4/simple hay timing/motor thật.
 
-| Tình huống dự kiến | Kết quả mong đợi và bằng chứng cần thu |
+Ma trận nghiệm thu theo [15 §10](15_Dac_Ta_Dock_Don_Gian.md); đối chiếu local proof thực tại15 §11, không coi toàn bảng hoặc phần cứng PASS. Chỉ thử hosted/phần cứng khi có quyền riêng; không giả thẻ2 hoặc tạo tiền/đơn hosted để vượt gate:
+
+| Tình huống dự kiến | Kết quả/bằng chứng cần thu |
 |---|---|
-| Hai nút gọi PA0/PA1 | Chỉ gọi đúng thẻ tương ứng theo lần cấp hợp lệ; không xác nhận trả/giải phóng. Quan sát nút, lệnh RF và phân bổ trước–sau |
-| Cắm trả thẻ đã cấp | Ngoài chu kỳ servo, chuyển vắng→có ổn định sau debounce mới trả, không cần nút; bounce không tạo nhiều sự kiện. Quan sát GPIO/lần cấp/thời điểm và chặn gọi/dừng cũ; công tắc không xác minh danh tính thẻ |
-| Boot thấy có thẻ | Không suy ra trả hoặc free; đối chiếu thủ công khi mất RAM. Quan sát khởi động khi khe có/vắng, không tự cấp/giải phóng |
-| Servo cấp thành công | Mỗi kênh PB6/PB7 độc lập với chu kỳ TIM4 chung; chỉ thành công khi công tắc xác nhận rời khe ổn định. Đo xung/hành trình/thời điểm chuyển, không coi ACK UART là rời khe |
-| Servo kẹt/timeout/công tắc không nhả | Kết quả chưa rõ phải giữ/chặn thẻ, không tự lặp servo/cấp lại/thay thẻ; kiểm tra thủ công. Thử công tắc giữ thấp/đứt dây: GPIO cao không phân biệt dây hỏng với vắng, không được hứa chẩn đoán từ một công tắc |
-| UART vận hành và nạp | USART1 PA9/PA10 ↔ ESP32 UART2 GPIO16/17, GND/3,3 V, module phù hợp; ESP UART0 GPIO1/3 dành nạp/debug. Quan sát không nhầm đường loa UART0/TFT USART2, không phát lệnh cơ khí từ log/nạp; framing chờ hợp đồng |
-| Duplicate/out-of-order/kết quả muộn | Retry cùng ID/payload/thứ tự, dedup trước deadline/lần cấp; gọi–dừng–gọi lại dùng thứ tự chung, dừng khi gọi chờ, kết quả cũ không đè lần mới. Deadline chỉ giới hạn bắt đầu |
-| RF gọi/dừng/mất phản hồi | `DA_KICH_HOAT`/`DANG_RUNG` không kéo dài, `DA_DUNG`; không RF là chưa rõ chứ không chứng minh không rung. Đo RF/vibration riêng transport |
-| Offline/reconnect/reset | Theo hợp đồng Supabase sẽ chốt, thử mất mạng/UART/ACK trễ hoặc mất; không cấp trùng do reconnect. Reset mất phân bổ/dedup RAM phải chặn tự cấp/giải phóng và kiểm tra thủ công, không hứa exactly-once/durable recovery |
-| Nguồn/nhiễu | Hai servo, RF, LED/buzzer cùng hoạt động: đo sụt áp/reset, xung PWM và GPIO bounce/false return. Xác nhận nguồn servo không gây trả giả/cấp lặp; mô phỏng không thay phép đo board |
+| Upgrade SQL local có dữ liệu | Tạo đúng dock_cards_simple/dock_commands_simple và bốn RPC simple; business rows/schema/bảy RPC/grants/sequence/publication và legacy rows/definitions không đổi. Chín RPC dock cũ chỉ bị retire EXECUTE authenticated trong migration cutover; không replay/copy command cũ |
+| Auth/RLS | POS/admin submit/confirm đúng quyền; device own dock fetch/report/SELECT, không app_roles/business access; kitchen/anon không điều khiển. Không raw write/service_role, không lease/session mới |
+| Queue/HTTP mất phản hồi | UUID/canonical payload idempotent, TTL10giây không làm mới; STOP ưu tiên, không replay SENT kể cả ESP restart/claim HTTP lost. Report lặp đúng receipt; CAP unknown giữ mapping riêng khe |
+| Cấp nguồn/chỉ thẻ1 | STM tự STATUS ID1/2, thẻ1 link và Java Thử gọi1/Dừng1 tới RF dù thẻ2 vắng; không start/prepare/activate/pairing/giữ PD4 đăng ký |
+| Java nghiệp vụ | Cấp paid/chưa ended/bếp nhận, chọn vòng giữa khe đủ điều kiện; Gọi thủ công sau bếp xong, Dừng không đòi bếp xong. Thử gọi billNULL chỉ khi không gắn khách; không sửa payment/Android để thử |
+| Nút local PA0/PA1 | Gọi đúng fixed ID không đòi cloud/OUT, giữ không gọi lặp; STOP/PD4 ưu tiên. Không làm trả/free/bill complete |
+| Servo/CAP/lấy | calibrated=false chỉ chặn CAP khe đó; một chu kỳ/tắtPWM/DONE ngay cả còn PRESENT. Chờ>30s không SENSOR_TIMEOUT/đẩy lại; thực sự rút30ms mới proof đúng CAP. Mọi đặt/boot PRESENT STOP không cần CAP; lấy+đặt trong chu kỳ STOP ngay/báo return hoãn. Đo xung/nguồn/switch thực tế, local proof không physical PASS |
+| CAP timeout/reset | Không tự đẩy lại/đổi thẻ; SENT chưa rõ thành UNKNOWN và needs_check khe đó. Thẻ còn lại tiếp tục; CALL/STOP unknown không khóa toàn dock. Không khẳng định exactly-once qua mất RAM |
+| Return/confirm ngoại lệ | ABSENT→PRESENT30ms sau CAP rời khe, ngoài toàn chu kỳ; STAT UUID CAP lặp, server clear đúng CAP hiện tại, stale return không clear CAP mới. Không RETURN_ACK xuống STM. BootLOW không tựfree; confirm CAS sau kiểm thực tế chỉ ngoại lệ, không bắt buộc mọi boot |
+| UART ASCIIv2 | USART1 PA9/10↔ESP GPIO16/17, 115200/8N1/3,3V; CRC/field/length256/timeout100ms/overflow, UUID duplicate/conflict/cache16, ACK retry300ms×3/kết quả30s, STOP không bị HTTPS chặn. UART0 chỉ log/nạp |
+| RFv4 fixed ID | Không fallback v3/BIND/RELEASE; STATUS tự link, sequence per-card lấy last_processed_seq, không wrapUINT32_MAX. Retry cùng frame100ms×3, STOP thắng CALL cũ; CALL từ chối vì giữ PD4 vẫn tiêu thụ sequence để không tự bật khi retry sau nhả. Auto-ACK không thay application reply/motor |
+| Thẻ reset/nút/nhịp | PD3OFF lúc boot/reset; ON200/OFF200ms tối đa30s từ kích hoạt đầu, CALL đang chạy không gia hạn; PD4 giữ chặn CALL/nhả20ms không tự bật, SWIM/NRST dùng được. Reset phát hiện thì ngừng retry CALL cũ/báo unknown |
+| Freshness/mất mạng | p_status=null khi STAT quá3s/chưa có, không fake last_seen từ HTTP; CAP cần snapshot≤5s/RFđích≤3s. Mất cloud không chặn local/PD4; UI tách network/UART/RF từng thẻ |
+| Điện/LED/timebase | Giữ TIM2/HSI/driver/chân06, đo WS2812B/rail/DATA/nguồn RF/motor/còi; không chọn rail chưa đo. Đo stall servo/sụt áp/nhiễu/bounce, không dùng nguồn MCU cho servo |
+| Cutover/hardware được phép | Dừng dock cũ, đối soát lệnh/CAP cũ, review/backup miễn phí hoặc ngoại lệ mới và quyền hosted/nạp riêng. Thử một thẻ→thẻ2→hiệu chuẩnservo→CAP/return có đơn thử được phép→loss/reset/duplicate; không bắt tiền thật |
 
-Trả, dừng hoặc hết rung không tự hoàn tất bill. Chủ thể/tuyến ACK logic trả phải được đặc tả trước thử end-to-end; không mặc định Java RAM ACK hay cloud commit đã hiện thực. UART/TFT giữ nhật ký riêng; proof loa/SePay §19 không chuyển sang dock.
+Trả/dừng/hết rung không tự hoàn tất; hoàn tất không gate trả. TFT/loa/SePay và proof§19 giữ riêng, không bị dock cutover thay đổi. Không đưa kết quả dự kiến thành PASS.
 
 ## 18.5 Đo lường khi được thực hiện
 
-Tách commit→Android hiển thị/nhận, bếp xong→Java, reconnect→snapshot; chuyển khoản tách mở phiên→baseline/ready, SePay→ESP32→UART→Java→RPC và phục hồi. Audio riêng commit, poll6giây không SLA; TLS/MP3 tuần tự có thể trễ. Discovery đo riêng cắm→identity→STATUS/ACK và reconnect sang COM mới khi được thử thật. Dock/thẻ tương lai mới đo cấp/cảm biến/RF. Chưa số đo độ trễ/tỷ lệ/ngưỡng toàn mô hình/minima heap-stack; build/regression/UI discovery11/11 ở §20 không là benchmark hoặc physicalPASS. Không tự chạy tiền/SQL/COM thật hay lặp chu kỳ USER-CONFIRMED để xác minh.
+Tách commit→Android hiển thị/nhận, bếp xong→Java, reconnect→snapshot; chuyển khoản tách mở phiên→baseline/ready, SePay→ESP32→UART→Java→RPC và phục hồi. Audio riêng commit, poll6giây không SLA; TLS/MP3 tuần tự có thể trễ. Discovery đo cắm→identity→STATUS/ACK/reconnect khi được thử thật. Dock simple cần đo riêng poll→UART→RF, CAP→cảm biến và return, không suy từ proof legacy. Chưa số đo độ trễ/tỷ lệ/ngưỡng toàn mô hình/minima heap-stack; build/local UI không benchmark hoặc physical PASS. Không tự chạy tiền/SQL/COM thật hay lặp USER-CONFIRMED để xác minh.

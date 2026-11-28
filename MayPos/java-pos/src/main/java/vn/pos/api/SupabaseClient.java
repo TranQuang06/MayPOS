@@ -143,6 +143,31 @@ public final class SupabaseClient implements AutoCloseable {
         }, workers);
     }
 
+    /** Dock reuses POS Auth; reads never claim or dispatch a command. */
+    public CompletableFuture<JsonNode> dockCards() {
+        return async(() -> rest("GET", "dock_cards_simple?select=card_id,current_bill_id,active_cap_command_id,picked_up_cap_id,needs_check,present,rf_online,alarm,servo_busy,servo_calibrated,last_seen_at,fault,last_return_cap_id&dock_id=eq.DOCK_01&order=card_id", null, false));
+    }
+
+    public CompletableFuture<JsonNode> dockCommand(UUID commandId) {
+        Objects.requireNonNull(commandId);
+        return async(() -> rest("GET", "dock_commands_simple?command_id=eq." + commandId, null, false));
+    }
+
+    public CompletableFuture<JsonNode> submitDockCommand(UUID commandId, int cardId, vn.pos.dock.DockTransport.Op op, UUID billId) {
+        Objects.requireNonNull(commandId);
+        Objects.requireNonNull(op);
+        ObjectNode body = json.createObjectNode().put("p_command_id", commandId.toString())
+                .put("p_card_id", cardId).put("p_op", op.name());
+        if (billId == null) body.putNull("p_bill_id"); else body.put("p_bill_id", billId.toString());
+        return async(() -> rest("POST", "rpc/rpc_dock_simple_submit", body, false));
+    }
+
+    public CompletableFuture<JsonNode> confirmDockCard(int cardId, UUID expectedCapId) {
+        ObjectNode body = json.createObjectNode().put("p_card_id", cardId);
+        if (expectedCapId == null) body.putNull("p_expected_cap_id"); else body.put("p_expected_cap_id", expectedCapId.toString());
+        return async(() -> rest("POST", "rpc/rpc_dock_simple_confirm_card", body, false));
+    }
+
     public CompletableFuture<List<Category>> categories() {
         return async(() -> {
             List<Category> result = new ArrayList<>();
@@ -452,6 +477,17 @@ public final class SupabaseClient implements AutoCloseable {
             case "INVALID_PAYMENT_INPUT", "INVALID_ITEM_FIELDS", "INVALID_ITEM_TEXT", "INVALID_ITEM_AMOUNT", "DUPLICATE_ITEM_CODE", "TOTAL_OUT_OF_RANGE" -> "Nội dung thanh toán không hợp lệ. Kiểm tra món, số lượng và tổng tiền.";
             case "INVALID_CATEGORY" -> "Danh mục không hợp lệ.";
             case "INVALID_MENU_ITEM" -> "Thông tin món không hợp lệ.";
+            case "DOCK_INVALID_COMMAND", "DOCK_INVALID_CARD" -> "Lệnh hoặc ID thẻ dock không hợp lệ.";
+            case "DOCK_COMMAND_PAYLOAD_CONFLICT" -> "UUID dock đã dùng cho nội dung khác; không tạo lại lệnh.";
+            case "DOCK_BILL_NOT_FOUND" -> "Không tìm thấy đơn để gắn thẻ.";
+            case "DOCK_BILL_NOT_ELIGIBLE" -> "Cấp thẻ cần đơn đã thanh toán, bếp đã nhận và chưa kết thúc.";
+            case "DOCK_KITCHEN_NOT_DONE" -> "Chỉ Gọi sau khi bếp đã xong.";
+            case "DOCK_NOT_PROVISIONED" -> "Dock chưa có hai hàng cấu hình simple; không ảnh hưởng bán hàng.";
+            case "DOCK_CARD_NOT_READY" -> "Khe đích chưa đủ presence/RF/alarm/servo/hiệu chuẩn hoặc snapshot quá cũ.";
+            case "DOCK_BILL_MAPPING_MISMATCH" -> "Thẻ đã đổi liên kết đơn; đọc lại trước thao tác.";
+            case "DOCK_CAP_CAS_MISMATCH" -> "CAP đã đổi sau khi mở xác nhận; kiểm tra lại đúng thẻ/CAP.";
+            case "DOCK_MANUAL_CHECK_NOT_SAFE" -> "Xác nhận cần PRESENT mới, alarm OFF và servo IDLE.";
+            case "DOCK_CAP_STILL_IN_FLIGHT" -> "CAP còn trong ngân sách thực thi 30s; chưa được xác nhận ngoại lệ.";
             default -> status == 401 ? "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại."
                     : status == 403 ? "Tài khoản không có quyền thực hiện thao tác này."
                     : status == 429 ? "Quá nhiều yêu cầu. Vui lòng chờ rồi thử lại."
@@ -465,6 +501,10 @@ public final class SupabaseClient implements AutoCloseable {
             case "CONFIRMATION_PAYLOAD_CONFLICT", "APP_ROLE_FORBIDDEN", "ORDER_NOT_FOUND", "CATEGORY_NOT_FOUND",
                  "ORDER_NOT_READY_FOR_COMPLETION", "INVALID_PAYMENT_INPUT", "INVALID_ITEM_FIELDS", "INVALID_ITEM_TEXT",
                  "INVALID_ITEM_AMOUNT", "DUPLICATE_ITEM_CODE", "TOTAL_OUT_OF_RANGE", "INVALID_CATEGORY", "INVALID_MENU_ITEM" -> serverMessage;
+            case "DOCK_INVALID_COMMAND", "DOCK_INVALID_CARD", "DOCK_COMMAND_PAYLOAD_CONFLICT",
+                 "DOCK_BILL_NOT_FOUND", "DOCK_BILL_NOT_ELIGIBLE", "DOCK_KITCHEN_NOT_DONE", "DOCK_NOT_PROVISIONED",
+                 "DOCK_CARD_NOT_READY", "DOCK_BILL_MAPPING_MISMATCH", "DOCK_CAP_CAS_MISMATCH",
+                 "DOCK_MANUAL_CHECK_NOT_SAFE", "DOCK_CAP_STILL_IN_FLIGHT" -> serverMessage;
             default -> switch (serverCode) {
                 case "42501", "22023", "55000", "P0002", "23503", "23505", "invalid_credentials", "email_not_confirmed",
                      "refresh_token_not_found", "refresh_token_already_used", "over_request_rate_limit", "PGRST301", "PGRST303" -> serverCode;

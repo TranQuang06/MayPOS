@@ -1,0 +1,42 @@
+Native tests (no COM, Wi-Fi, Auth, hosted requests or production config):
+
+  c++ -std=c++17 -Iinclude -I.pio/libdeps/esp32doit-devkit-v1/ArduinoJson/src \
+    test/bridge_wire_test.cpp src/dock_bridge.cpp -o <temporary>/dock-simple-test
+  <temporary>/dock-simple-test
+  c++ -std=c++17 -Iinclude test/diagnostics_test.cpp -o <temporary>/dock-log-test
+  <temporary>/dock-log-test
+
+Tests exercise the production ASCII2 parser, bounded bridge and flat JSON
+RPC codecs: CRC/range/overflow/line timeout, bigint strings, deadlines/retries,
+STOP while CAP pending, STM reset, status freshness, return IDs, partial ACKs,
+rejected receipts and startup SENT-to-UNKNOWN decoding without UART replay.
+Pickup regressions cover strict14-field STAT/old-format rejection, taken mask
+bounds and required CAP UUID per bit, all four masks, per-card canonical UUID/null,
+freshness at3000/3001ms, new-CAP proof clearing, and DONE while waiting over30s
+without extra UART output or pickup/return ACK.
+They deliberately do not include config_local.h. Target build uses that real
+configuration and must never be confused with this credential-free fixture.
+
+Target stack regression (requires the Xtensa compiler, not the host ABI):
+
+  PLATFORMIO_BUILD_FLAGS='-std=gnu++17 -fstack-usage' pio run -e esp32doit-devkit-v1
+  python test/network_stack_test.py .pio/build/esp32doit-devkit-v1/src/dock_network.cpp.su
+
+The check fails when a network application frame is dynamic or exceeds4096B,
+leaving headroom for HTTP/TLS on the unchanged16KiB task. It catches the former
+8193B retry-body stack copy; it is not a runtime high-water/call-chain test.
+Stack-copy fix build:18 static application frames, largest1872B; authorized48B,
+auth64B and request928B. After adding bounded TLS diagnostics, the final build
+still has18 static application frames/max1872B, request1296B. The background
+network task uses idle priority with a compile-time time-slicing requirement.
+Root certificates parsed and their self-signatures verified locally (3/3);
+this does not verify the live server's chain or board TLS/reboot stability.
+No real failed TLS or watchdog scenario has been exercised on a board here.
+
+HTTPS lifetime update: native regression now checks serialization after a12s
+connection delay, exact3000/3001ms freshness, millis wrap, preserved result/
+return UUIDs and rejection of a truncated body. It exercises production
+encodeRequest, not a duplicated test algorithm. Final target stack check:
+20 static application frames, max1872B. Keep-alive behavior follows the pinned
+HTTPClient connect/end contract inspected in SDK source; no real board or
+hosted TLS connection was exercised by this check.

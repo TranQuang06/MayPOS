@@ -2,6 +2,6 @@
   "name": "pos-database-smoke",
   "private": true,
   "type": "module",
-  "scripts": { "smoke": "node smoke.mjs", "smoke:hosted": "node hosted-readonly-smoke.mjs", "smoke:public": "node hosted-readonly-smoke.mjs --public-only", "smoke:workflow": "node hosted-workflow-smoke.mjs --write-test-data" },
+  "scripts": { "smoke": "node smoke.mjs", "smoke:dock": "node dock-smoke.mjs", "smoke:hosted": "node hosted-readonly-smoke.mjs", "smoke:public": "node hosted-readonly-smoke.mjs --public-only", "smoke:workflow": "node hosted-workflow-smoke.mjs --write-test-data" },
   "devDependencies": { "embedded-postgres": "18.4.0-beta.17" }
 }

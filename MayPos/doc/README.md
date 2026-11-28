@@ -1,5 +1,7 @@
 # POS Java và Android bếp — hợp đồng triển khai
 
+**Dock triển khai18/11/2026:** [đặc tả/nhật ký14](../../doc/14_Dac_Ta_Trien_Khai_Dock_STM32_ESP32_Java.md) chuẩn Java coordinator/UI, firmware STM32/ESP32 và SQL additive. Source đã có; Java regression/UI HTTPS fixture và SQL local có kết quả riêng tại§17. Không sửa năm bảng/RPC/thanh toán/Android/loa/TFT; chưa apply hosted/nạp board. Không chạy fresh migration cũ; database đang có data phải kiểm backup/drift/review và được phép trước apply.
+
 Cutover 10/11/2026 theo yêu cầu người dùng: **SePay User API v1 + account_number số tài khoản + UART revision 2**, Java/ESP32 nâng đồng thời, không v2 fallback. [Root doc](../../doc/README.md) giữ chuẩn; nhật ký §19 giữ kết quả mới, §16–18 là lịch sử v2/audio. Không nạp/reset khi bill đã có tiền chưa đối chiếu, không gán khoản cũ sang bill mới. Chu kỳ POS–bếp thủ công và UART/TFT vẫn là proof riêng.
 
 **USER-CONFIRMED v1:** khoản chuyển mới → loa đọc → Java tự thanh toán → bếp nhận đơn, theo [§19](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026). 22 tests Java/native core/build/nạp/API/audio có proof riêng; chưa suy mọi reconnect/restart/burst/quota đạt. Không có mã đơn/số tiền mới để tự gán từ lịch sử.
