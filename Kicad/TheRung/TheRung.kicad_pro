@@ -545,7 +545,7 @@
       "netlist": "",
       "plot": "",
       "specctra_dsn": "",
-      "step": "",
+      "step": "TheRung.step",
       "vrml": ""
     },
     "page_layout_descr_file": ""
