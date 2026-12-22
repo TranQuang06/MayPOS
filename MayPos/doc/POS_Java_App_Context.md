@@ -12,7 +12,7 @@ Happy path tiền thủ công cũ ở nhật ký §11 giữ riêng. Sau cutover 
 
 Đề tài POS F&B tự phục vụ với loa/thẻ rung; một quầy/một POS/một Android bếp, dự kiến3–5 thẻ ở tương lai. Quyết định người dùng mới nhất và migration/API thực là nguồn ưu tiên; MayPos/doc và [root doc](../../doc/README.md) cập nhật đồng bộ, hạn chế cũ không sửa root đã hết hiệu lực. Root giữ bối cảnh học thuật/phần cứng tương lai, không duy trì kiến trúc DB thiết bị cũ. Đề cương được nguồn nhắc, không tuyên bố đã đọc trực tiếp `.docx`; thông số chưa đo không viết như thực nghiệm.
 
-Với giao diện, đọc [file03 §8–9](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-maypos-sáng-xanh-ngọc)
+Với giao diện, đọc [file03 §8–9](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-mypos-sáng-xanh-ngọc)
 như hợp đồng thiết kế: §8.2 là bảng token chung duy nhất, §8.3 tách nền tảng,
 §9 là đặc tả Kitchen và so sánh KDS có nguồn. Yêu cầu người dùng mới nhất và
 nghiệp vụ/API thật ưu tiên hơn mẫu UI bên ngoài; source cho biết hiện thực đã có,
@@ -74,7 +74,7 @@ UI/views, services nghiệp vụ, Auth/API client, Realtime client. Không dupli
 
 ## 6. UI bán hàng
 
-Menu danh mục/ô ảnh/tên/giá, cùng món gộp qty/tăng/giảm/xóa, một note bill, tổng tạm. Nháp RAM/hủy local trước thanh toán, không cloud draft. Payment UUID stable/payload freeze, pending button disabled; server trả snapshot+total+mã đơn, paid immutable; Đơn mới ngay sau confirmed commit. Danh sách phục vụ riêng/kitchen done highlight, no card/call buttons until real integration. Java giữ một workspace maximized, resizable, không fullscreen; thiết kế chung và layout riêng tại [file03 §8](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-maypos-sáng-xanh-ngọc). Lịch sử Java11 tests/42 fullscreen smoke bằng fixture RAM tại §8.6 không chứng minh UI Android hoặc hosted RPC; không marketing/dummy connections.
+Menu danh mục/ô ảnh/tên/giá, cùng món gộp qty/tăng/giảm/xóa, một note bill, tổng tạm. Nháp RAM/hủy local trước thanh toán, không cloud draft. Payment UUID stable/payload freeze, pending button disabled; server trả snapshot+total+mã đơn, paid immutable; Đơn mới ngay sau confirmed commit. Danh sách phục vụ riêng/kitchen done highlight, no card/call buttons until real integration. Java giữ một workspace maximized, resizable, không fullscreen; thiết kế chung và layout riêng tại [file03 §8](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-mypos-sáng-xanh-ngọc). Lịch sử Java11 tests/42 fullscreen smoke bằng fixture RAM tại §8.6 không chứng minh UI Android hoặc hosted RPC; không marketing/dummy connections.
 
 **Bổ sung thiết kế 04/11, đã hiện thực trong UI Java:** chọn `TIEN_MAT` hoặc `CHUYEN_KHOAN`; tiền mặt giữ nút xác nhận nhận tiền, chuyển khoản có mở/chờ tiền/trạng thái thiết bị nhưng không nút xác nhận tiền. Khóa giỏ/snapshot/tổng/UUID khi chờ; một bill chờ tại một thời điểm. Cấu hình cổng loa/Wi-Fi thuộc Java; chỉ báo UART loa tách UART TFT và trạng thái API Supabase. Chi tiết tương tác và khóa phiên tại [file03](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md).
 
@@ -193,7 +193,7 @@ Nguồn thiết kế KDS là [Toast overview](https://dev.toasttab.com/doc/platf
 [Square KDS](https://squareup.com/us/en/point-of-sale/restaurants/kitchen-display-system)
 và [Lightspeed KDS 2.0](https://k-series-support.lightspeedhq.com/hc/en-us/articles/22708154090267-Using-the-Kitchen-Display-System-2-0).
 Phân tích học/không học và ảnh nguồn ở file03 §9.1; không có chứng cứ xếp hạng
-“top trending”. Các nguồn này không xác nhận hiệu năng hay kết quả chạy MayPos.
+“top trending”. Các nguồn này không xác nhận hiệu năng hay kết quả chạy MyPos.
 
 ## 28. Prompt next agent
 

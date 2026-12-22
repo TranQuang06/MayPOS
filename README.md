@@ -1,4 +1,4 @@
-# MayPOS
+# MyPos
 
 Hệ thống online cho **một Java POS và một Android bếp**, Supabase là database nghiệp vụ duy nhất. MQTT/dock/thẻ rung và loa chuyển khoản đang hoãn, không phải điều kiện vận hành hai app hiện tại.
 
@@ -6,8 +6,8 @@ Hệ thống online cho **một Java POS và một Android bếp**, Supabase là
 
 - [Tài liệu tổng thể và tiến độ](doc/README.md)
 - [Hợp đồng Java POS / Android bếp](MayPos/doc/README.md)
-- [Chạy Java POS bằng IntelliJ hoặc launcher](MayPos/java-pos/README.md)
-- [Build và chạy Android bếp](MayPos/android-kitchen/README.md)
+- [Chạy MyPos — Thu ngân (JavaFX)](MayPos/java-pos/README.md)
+- [Build và chạy MyPos Bếp (Android)](MayPos/android-kitchen/README.md)
 - [Schema, Auth và triển khai Supabase](MayPos/supabase/README.md)
 - [Firmware STM32 hiển thị hóa đơn UART/TFT: cấu hình, giao thức, build/debug và nâng cấp](STM32_HienBill/doc/README.md)
 - [Tích hợp Java–UART/TFT, cấu hình COM7](MayPos/doc/09_UART_TFT.md)

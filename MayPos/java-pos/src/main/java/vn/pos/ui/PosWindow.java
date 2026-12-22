@@ -161,13 +161,13 @@ public final class PosWindow implements AutoCloseable {
             @Override public void setSessionActive(boolean active) { speaker.setSessionActive(active); }
         }, payment -> client.pay(payment.confirmation(), payment.lines(), payment.note()),
                 client::isLoggedIn, PosWindow::fx, this::paymentChanged);
-        stage.setTitle("MayPos — Thu ngân");
+        stage.setTitle("MyPos — Thu ngân");
         stage.setResizable(true);
         stage.setOnCloseRequest(event -> {
             if (payments.blocksLeaving() || cart.state() == Cart.State.PENDING || cart.state() == Cart.State.UNKNOWN) {
                 event.consume();
                 alert(stage, "Phiên thanh toán đang khóa", "Không thoát làm mất phiên. Trước nhận tiền, dùng Đóng phiên rõ; sau nhận tiền giữ nguyên bill và đối chiếu/thử lại cùng giao dịch.");
-            } else if (cart.isEditable() && (!cart.isEmpty() || !cart.note().isEmpty()) && !confirm(stage, "Thoát MayPos?", "Đơn nháp chỉ nằm trong bộ nhớ và sẽ bị bỏ.")) {
+            } else if (cart.isEditable() && (!cart.isEmpty() || !cart.note().isEmpty()) && !confirm(stage, "Thoát MyPos?", "Đơn nháp chỉ nằm trong bộ nhớ và sẽ bị bỏ.")) {
                 event.consume();
             } else if (dock.unresolved() && !confirm(stage, "Thẻ/lệnh dock đang theo dõi", "Có thẻ gắn đơn hoặc lệnh chưa rõ. Thoát chỉ dừng theo dõi, không gửi lệnh hoặc giải phóng thẻ.")) {
                 event.consume();
@@ -206,7 +206,7 @@ public final class PosWindow implements AutoCloseable {
         serial.submit(BillProjection.waiting());
         shell = null;
         systemView = null;
-        VBox brand = new VBox(16, label("MayPos", "brand-title"), label("Quầy thu ngân", "brand-subtitle"),
+        VBox brand = new VBox(16, label("MyPos", "brand-title"), label("Quầy thu ngân", "brand-subtitle"),
                 label("Tạo đơn · Xác nhận thanh toán\nTheo dõi bếp · Giao món", "brand-copy"));
         brand.getStyleClass().add("login-brand");
         brand.setPrefWidth(360);
@@ -264,7 +264,7 @@ public final class PosWindow implements AutoCloseable {
         notifications.state().condition("auth", false, "", null);
         liveDisconnected = true; liveOutage.playFromStart();
         shell.getStyleClass().add("app-shell");
-        Label brand = label("MayPos", "nav-brand");
+        Label brand = label("MyPos", "nav-brand");
         Button sales = navButton("Bán hàng", "nav-button", SystemView.Icon.SALES, () -> navigate(salesView));
         ordersNavigation = navButton("Đơn phục vụ", "nav-button", SystemView.Icon.ORDERS, () -> { navigate(ordersView); refreshOrders(); });
         Button history = navButton("Lịch sử đơn", "nav-button", SystemView.Icon.HISTORY, () -> { navigate(historyView); loadHistory(); });

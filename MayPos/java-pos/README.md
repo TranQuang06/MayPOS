@@ -1,4 +1,4 @@
-# May POS — JavaFX / Supabase
+# MyPos — Thu ngân (JavaFX / Supabase)
 
 Ứng dụng quầy cho **một POS và một máy Android bếp**, online. Supabase là database duy nhất; Java đọc REST, ghi RPC và theo dõi `tien_trinh_bep` bằng Postgres Changes. Không có JDBC, MySQL, SQLite, HTTP server nội bộ, MQTT hoặc thẻ giả. Dock dùng cầu nối Supabase riêng, không USB.
 
@@ -212,7 +212,7 @@ thời gian bếp và nút hoàn tất ở chân. Nội dung dài cuộn riêng,
 Tên món dài vẫn xuống dòng và chiếm số dòng tương ứng trong vùng cuộn.
 
 Thiết kế tham khảo Square, Toast, Shopify; nguồn, palette, quyết định và ảnh ở
-[tài liệu UI §8](../doc/03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-maypos-sáng-xanh-ngọc).
+[tài liệu UI §8](../doc/03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-mypos-sáng-xanh-ngọc).
 Không coi những nguồn này là bằng chứng xếp hạng “top trending”.
 
 Kiểm chứng bản cửa sổ hiện tại: `run-pos.ps1 -Action build` thành công, **11 tests PASS**.

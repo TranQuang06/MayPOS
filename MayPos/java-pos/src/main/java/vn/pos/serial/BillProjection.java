@@ -57,7 +57,7 @@ public final class BillProjection {
     }
 
     public static Snapshot waiting() {
-        return new Snapshot("MayPos", "Chờ đơn mới", "0 VND", List.of("Xin kính chào!"));
+        return new Snapshot("MyPos", "Chờ đơn mới", "0 VND", List.of("Xin kính chào!"));
     }
 
     /** Capture only on the Cart owner thread (JavaFX); returned data is immutable. */

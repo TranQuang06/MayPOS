@@ -12,7 +12,7 @@ Migration local37 assertions đạt. Hosted project/roles đã được người
 
 Ảnh người dùng trước sửa sau chạy `Launcher.java` chứng minh POS tạo/hiển thị `DH20261015-0002`, 7 × Mì tôm/70.000đ, “Chờ bếp nhận”, hai mốc “Chưa có”, Hoàn tất khóa. Thông báo Realtime lỗi trong ảnh là lịch sử trước fix HTTP401; hiện hosted POS authenticated join/snapshot signal PASS. Ảnh mới `DH20261015-0003`, 1 × Mì tôm/10.000đ, bill paid; nhãn PAID đã sửa thành “Đã thanh toán”, vẫn disabled. Không suy join PASS thành hosted event delivery/receive/done/complete UI PASS; xem [file05 §8](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#8-sửa-lỗi-realtime-và-nhãn-thanh-toán).
 
-Thiết kế tiếp nối POS/Kitchen nằm ở [file03 §8–9](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-maypos-sáng-xanh-ngọc).
+Thiết kế tiếp nối POS/Kitchen nằm ở [file03 §8–9](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#8-hợp-đồng-thiết-kế-chung-mypos-sáng-xanh-ngọc).
 Java đã có lịch sử build **11 tests PASS** và smoke JavaFX fullscreen
 **42 assertions PASS** bằng fixture RAM tại file03 §8.6; không đăng nhập/ghi hosted.
 Giữ riêng lịch sử này với happy path người dùng và kết quả Android. Quy ước theme,

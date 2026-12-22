@@ -111,7 +111,7 @@ Java restart đọc lại đơn/bếp đã commit; draft/UUID đang RAM có th�
 
 Đây là mô tả code đã có, không phải kết quả nghiệm thu mọi tình huống. Trạng thái quan sát và các bước cần xác thực ở [file05 §9–10](05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#10-checklist-nghiệm-thu-phần-mobile-còn-lại).
 
-## 8. Hợp đồng thiết kế chung: MayPos sáng, xanh ngọc
+## 8. Hợp đồng thiết kế chung: MyPos sáng, xanh ngọc
 
 ### 8.1. Căn cứ tham khảo và thứ tự nguồn thiết kế
 
@@ -343,22 +343,22 @@ Harness tạm được dọn; không suy thành nghiệm thu mọi DPI hay toàn
 
 Nguồn chính thức đọc ngày 15/10/2026; đối chiếu tài liệu và ảnh giao diện trước
 khi chọn bố cục. Đây là **các mẫu KDS đương đại đã kiểm tra**, không có dữ liệu
-xếp hạng thị trường để gọi “top trending”, cũng không là kiểm thử MayPos.
+xếp hạng thị trường để gọi “top trending”, cũng không là kiểm thử MyPos.
 
-| Nguồn / ảnh tham khảo | Điều quan sát và học | Giới hạn áp dụng cho MayPos |
+| Nguồn / ảnh tham khảo | Điều quan sát và học | Giới hạn áp dụng cho MyPos |
 |---|---|---|
 | [Toast KDS overview](https://dev.toasttab.com/doc/platformguide/platformKDSOverview.html), [ảnh new KDS grid](https://dev.toasttab.com/doc/media/kitchen-kds-grid-kds-expo-2-fired-1-preview-tickets.png) | Grid/dynamic tickets, header phiếu tách khỏi món, điều chỉnh cỡ chữ; tác vụ phụ có overflow | Học thứ bậc phiếu và độ đọc; không thêm preview chưa thanh toán, routing nhiều trạm, item fulfillment, recall, dark mode, animation hoặc local offline sync |
 | [Square KDS](https://squareup.com/us/en/point-of-sale/restaurants/kitchen-display-system) | Digital tickets, detailed ticket views, bố cục phục vụ nhân viên thao tác nhanh; tài liệu mô tả tùy chỉnh layout/timers/notifications | Học trọng tâm đơn và vùng chạm rõ; không lấy lời quảng bá làm chứng minh hiệu suất, không thêm báo cáo, delivery hoặc expeditor nhiều tầng |
 | [Lightspeed KDS 2.0](https://k-series-support.lightspeedhq.com/hc/en-us/articles/22708154090267-Using-the-Kitchen-Display-System-2-0), [ảnh screen layout](https://k-series-support.lightspeedhq.com/hc/article_attachments/31342747756187) | Connection status độc lập, bộ lọc trạng thái, mã/giờ/món/lượng trên phiếu; tài liệu phân biệt direct-line và equal view có thể cắt nội dung | Học nhãn trạng thái, tín hiệu kết nối riêng và note dễ tìm. Chọn phiếu cao theo nội dung, không học kiểu cắt note; không thêm hold/cancel/undo, từng món, courses hoặc archive |
 
-MayPos dùng “lượng lớn ở trái tên món” làm điểm quét thị giác; phần chrome còn
+MyPos dùng “lượng lớn ở trái tên món” làm điểm quét thị giác; phần chrome còn
 lại yên, gọn. Không sao chép toàn bộ UI hãng hoặc đổi state machine theo hãng.
 
 ### 9.2. Bản đồ module và layout
 
 | Module | Nội dung / hành động | Quy tắc |
 |---|---|---|
-| Đăng nhập | Tên MayPos/bếp, email, mật khẩu, Đăng nhập, pending/lỗi Auth | Form trong vùng an toàn, cuộn được khi IME mở; không hardcode mật khẩu hoặc hiển thị secret |
+| Đăng nhập | Tên MyPos/bếp, email, mật khẩu, Đăng nhập, pending/lỗi Auth | Form trong vùng an toàn, cuộn được khi IME mở; không hardcode mật khẩu hoặc hiển thị secret |
 | Header board | “Bếp”, nhãn kết nối, lần đồng bộ HTTP, Làm mới, menu tài khoản/Đăng xuất | Gọn, không làm một hero cao; tài khoản dài bọc dòng trong menu, không đẩy nút chính khỏi màn hình |
 | Điều hướng trạng thái | Đang làm / Chờ giao kèm số đơn | Tab hoặc hai tiêu đề làn theo breakpoint, không gộp ready vào done/complete |
 | Board / làn | Danh sách phiếu lazy adaptive | Có state loading/rỗng/lỗi đúng nghĩa; không phân trang giả hoặc cuộn riêng từng card |

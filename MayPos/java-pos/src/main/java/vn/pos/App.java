@@ -13,10 +13,10 @@ public final class App extends Application {
         try {
             window = new PosWindow(stage, Config.load());
             window.show();
-            System.out.println("May POS: JavaFX window opened; awaiting private sign-in.");
+            System.out.println("MyPos: JavaFX window opened; awaiting private sign-in.");
         } catch (Exception failure) {
             Alert error = new Alert(Alert.AlertType.ERROR);
-            error.setTitle("Không thể mở May POS");
+            error.setTitle("Không thể mở MyPos");
             error.setHeaderText("Kiểm tra cấu hình và JDK 21");
             error.setContentText(failure.getMessage());
             error.showAndWait();

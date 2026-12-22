@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -86,6 +87,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import vn.maypos.kitchen.R
 import vn.maypos.kitchen.data.KitchenOrder
 import vn.maypos.kitchen.data.LiveConnection
 
@@ -184,7 +186,7 @@ private fun LoginScreen(state: KitchenUiState, onLogin: (String) -> Unit) {
                 ) {
                     KitchenMark(Modifier.size(64.dp), Color.White)
                     Spacer(Modifier.height(24.dp))
-                    Text("MayPos Bếp", style = MaterialTheme.typography.headlineLarge, color = Color.White)
+                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge, color = Color.White)
                     Spacer(Modifier.height(16.dp))
                     Text("Nhận đơn tự động\nLàm xong khi đủ món\nThu ngân hoàn tất tại POS", color = Color(0xFFD1E9E2), lineHeight = 32.sp)
                 }
@@ -199,7 +201,7 @@ private fun LoginScreen(state: KitchenUiState, onLogin: (String) -> Unit) {
                             Surface(color = KitchenColors.PrimarySurface, shape = RoundedCornerShape(12.dp)) {
                                 KitchenMark(Modifier.padding(8.dp).size(36.dp))
                             }
-                            Text("MayPos Bếp", style = MaterialTheme.typography.headlineSmall, color = KitchenColors.Deep, modifier = Modifier.semantics { heading() })
+                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, color = KitchenColors.Deep, modifier = Modifier.semantics { heading() })
                         }
                     }
                     Surface(color = KitchenColors.Surface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, KitchenColors.Border)) {
@@ -371,7 +373,7 @@ private fun BoardHeader(state: KitchenUiState, wide: Boolean, onRefresh: () -> U
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 KitchenMark(Modifier.size(24.dp))
-                Text("MayPos Bếp", style = MaterialTheme.typography.titleMedium, color = KitchenColors.Deep, modifier = Modifier.semantics { heading() })
+                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium, color = KitchenColors.Deep, modifier = Modifier.semantics { heading() })
             }
             if (wide) {
                 ConnectionBadge(state.connection)

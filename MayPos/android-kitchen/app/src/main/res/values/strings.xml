@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">MayPos Bếp</string>
+    <string name="app_name">MyPos Bếp</string>
+    <string name="notification_warning_title">%1$s · Cảnh báo</string>
 </resources>

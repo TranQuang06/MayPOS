@@ -1,4 +1,4 @@
-# MayPos Bếp — Android
+# MyPos Bếp — Android
 
 Ứng dụng Kotlin/Jetpack Compose cho **một máy Android ở bếp**, đồng bộ với Java POS qua Supabase hosted. Chỉ đọc projection chế biến và gọi hai RPC nhận/làm xong; không có giá, tổng tiền, quản trị menu, gọi thẻ hoặc MQTT.
 
@@ -131,7 +131,7 @@ Chi tiết tại [nhật ký chu kỳ mục11](../doc/05_Diem_Mo_Va_Ke_Hoach_Kie
 
 ## Theme và bố cục UI thống nhất
 
-- MayPos sáng/xanh ngọc như Java POS: thao tác chính xanh ngọc, Chờ giao hổ phách,
+- MyPos Bếp dùng giao diện sáng/xanh ngọc như MyPos trên Java: thao tác chính xanh ngọc, Chờ giao hổ phách,
   trạng thái nhận chưa xác nhận trung tính. Nhãn chữ đi kèm, không chỉ dựa vào màu.
 - `ui/KitchenTheme.kt`: token, SansSerif native/scalable, Material3 light cố định;
   `ui/KitchenApp.kt`: adapter ViewModel và renderer `KitchenScreen(state, callbacks)`.

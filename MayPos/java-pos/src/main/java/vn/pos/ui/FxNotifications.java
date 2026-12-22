@@ -93,7 +93,7 @@ final class FxNotifications implements AutoCloseable {
             var graphics = image.createGraphics();
             graphics.setColor(new java.awt.Color(8, 127, 114)); graphics.fillOval(1, 1, 22, 22);
             graphics.setColor(java.awt.Color.WHITE); graphics.drawString("M", 7, 17); graphics.dispose();
-            TrayIcon icon = new TrayIcon(image, "MayPos · thông báo"); icon.setImageAutoSize(true);
+            TrayIcon icon = new TrayIcon(image, "MyPos · thông báo"); icon.setImageAutoSize(true);
             icon.addActionListener(e -> Platform.runLater(() -> {
                 if (disposed) return;
                 // AWT exposes one icon-wide action, not the identity of the clicked toast.
@@ -115,7 +115,7 @@ final class FxNotifications implements AutoCloseable {
         if (disposed) return;
         if (tray != null) {
             try {
-                tray.displayMessage("MayPos", notice.text(), notice.warning() ? TrayIcon.MessageType.WARNING : TrayIcon.MessageType.INFO);
+                tray.displayMessage("MyPos", notice.text(), notice.warning() ? TrayIcon.MessageType.WARNING : TrayIcon.MessageType.INFO);
                 // AWT has no per-message mute control; OS policy owns sound, including silent notices.
                 // Never layer a local beep over a desktop notification.
                 return;
@@ -126,9 +126,9 @@ final class FxNotifications implements AutoCloseable {
         }
         Platform.runLater(() -> {
             if (disposed) return;
-            fallback.setText("Không có thông báo desktop: thông báo được giữ tại đây khi quay lại MayPos.");
+            fallback.setText("Không có thông báo desktop: thông báo được giữ tại đây khi quay lại MyPos.");
             fallback.setManaged(true); fallback.setVisible(true);
-            stage.setTitle("MayPos — Có thông báo mới");
+            stage.setTitle("MyPos — Có thông báo mới");
         });
     }
     @Override public void close() {

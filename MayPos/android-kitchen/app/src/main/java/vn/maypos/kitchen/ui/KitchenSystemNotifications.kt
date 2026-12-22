@@ -65,7 +65,8 @@ internal class KitchenSystemNotifications(
             val notice = delivery.notice
             val notification = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_kitchen_notification)
-                .setContentTitle(if (notice.important) "MayPos Bếp · Cảnh báo" else "MayPos Bếp")
+                .setContentTitle(if (notice.important) context.getString(R.string.notification_warning_title, context.getString(R.string.app_name))
+                    else context.getString(R.string.app_name))
                 .setContentText(notice.message)
                 .setStyle(Notification.BigTextStyle().bigText(notice.message))
                 .setCategory(if (notice.important) Notification.CATEGORY_ERROR else Notification.CATEGORY_EVENT)

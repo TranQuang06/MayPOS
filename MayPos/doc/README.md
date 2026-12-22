@@ -1,4 +1,4 @@
-# POS Java và Android bếp — hợp đồng triển khai
+# MyPos — hợp đồng triển khai ứng dụng thu ngân và bếp
 
 **Dock triển khai18/11/2026:** [đặc tả/nhật ký14](../../doc/14_Dac_Ta_Trien_Khai_Dock_STM32_ESP32_Java.md) chuẩn Java coordinator/UI, firmware STM32/ESP32 và SQL additive. Source đã có; Java regression/UI HTTPS fixture và SQL local có kết quả riêng tại§17. Không sửa năm bảng/RPC/thanh toán/Android/loa/TFT; chưa apply hosted/nạp board. Không chạy fresh migration cũ; database đang có data phải kiểm backup/drift/review và được phép trước apply.
 
@@ -66,7 +66,7 @@ Phải tách ba loại: **quyết định kỹ thuật đã chọn**, **artifact
 Đường đọc cho thiết kế/triển khai UI:
 
 1. **Hợp đồng:** [file03 §8.2](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#82-hệ-thị-giác-thống-nhất-pos-và-kitchen)
-   là bảng token MayPos light-jade duy nhất; §8.3 giữ Java maximized/resizable riêng và
+   là bảng token MyPos light-jade duy nhất; §8.3 giữ Java maximized/resizable riêng và
    Android adaptive/rotation/insets, không tạo hai theme xung đột.
 2. **Nghiên cứu và spec Kitchen:** [file03 §9](03_Nghiep_Vu_Giao_Dien_Va_Trang_Thai.md#9-thiết-kế-android-kitchen-tiếp-nối-pos)
    liên kết nguồn/ảnh Toast, Square, Lightspeed; phân biệt điều học và không áp.
