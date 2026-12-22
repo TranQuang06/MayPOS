@@ -26,8 +26,8 @@ class NotificationStateTest {
                 done ? "BEP_DA_XONG" : "DA_THANH_TOAN", NOW, NOW, null, null), List.of(),
                 new Progress(id, received ? NOW : null, done ? NOW.plusSeconds(1) : null, null, done ? 2 : received ? 1 : 0));
     }
-    static DockCard card(String bill, UUID cap, UUID returned, boolean check, boolean rf, Instant seen) {
-        return new DockCard(1, bill, cap, check, "PRESENT", rf, "OFF", false, true, seen, null, returned, null);
+    static DockCard card(String bill, UUID cap, UUID returned, boolean check, boolean rf, long ageUs) {
+        return new DockCard(1, bill, cap, check, "PRESENT", rf, "OFF", false, true, ageUs, 0L, null, returned, null);
     }
     @Test void firstSnapshotSummarizesAndPollsOrRegressedPayloadsNeverReplayKitchen() {
         state.orders(List.of(order("old", true, true)));
@@ -55,23 +55,31 @@ class NotificationStateTest {
     }
     @Test void onlyNewBackendConfirmedReturnSoundsNotPresenceOrHistoricalReturn() {
         UUID historical = UUID.randomUUID(), cap = UUID.randomUUID();
-        state.dock(List.of(card(null, null, historical, false, true, NOW)), true, NOW);
-        state.dock(List.of(card("bill", cap, historical, false, true, NOW)), true, NOW);
-        state.dock(List.of(card("bill", cap, historical, false, true, NOW)), true, NOW);
+        state.dock(List.of(card(null, null, historical, false, true, 0)), true, 0);
+        state.dock(List.of(card("bill", cap, historical, false, true, 0)), true, 0);
+        state.dock(List.of(card("bill", cap, historical, false, true, 0)), true, 0);
         assertTrue(delivered.isEmpty());
-        state.dock(List.of(card(null, null, cap, false, true, NOW)), true, NOW);
-        state.dock(List.of(card(null, null, cap, false, true, NOW)), true, NOW);
+        state.dock(List.of(card(null, null, cap, false, true, 0)), true, 0);
+        state.dock(List.of(card(null, null, cap, false, true, 0)), true, 0);
         assertEquals(1, sounds()); assertEquals("bill", delivered.getLast().orderId());
     }
     @Test void absentUnusedCardDoesNotAlertAndServiceHealthIncidentResolves() {
         UUID cap = UUID.randomUUID();
-        state.dock(List.of(card(null, null, null, false, false, NOW.minusSeconds(30))), true, NOW);
+        state.dock(List.of(card(null, null, null, false, false, 30_000_000)), true, 0);
         assertTrue(delivered.isEmpty());
-        state.dock(List.of(card("bill", cap, null, false, false, NOW)), true, NOW);
-        state.dock(List.of(card("bill", cap, null, false, false, NOW)), true, NOW);
+        state.dock(List.of(card("bill", cap, null, false, false, 0)), true, 0);
+        state.dock(List.of(card("bill", cap, null, false, false, 0)), true, 0);
         assertEquals(1, sounds()); assertEquals(1, state.notices().size());
-        state.dock(List.of(card("bill", cap, null, false, true, NOW)), true, NOW);
+        state.dock(List.of(card("bill", cap, null, false, true, 0)), true, 0);
         assertTrue(state.notices().isEmpty());
+    }
+    @Test void servingCardAlertUsesServerAgePlusElapsedTime() {
+        var cards = List.of(card("bill", UUID.randomUUID(), null, false, true, 4_000_000));
+        state.dock(cards, true, 1_000_000_000L);
+        assertTrue(state.notices().isEmpty());
+        state.dock(cards, true, 1_000_000_001L);
+        assertEquals("bill", state.notices().getFirst().orderId());
+        assertTrue(state.notices().getFirst().warning());
     }
     @Test void repeatedReceiptAndUnknownToFailedStatusShareOneAlertAndDismissStaysDismissed() {
         state.commands(List.of(new NotificationCommand("id", 1, "bill", "UNKNOWN", false)));

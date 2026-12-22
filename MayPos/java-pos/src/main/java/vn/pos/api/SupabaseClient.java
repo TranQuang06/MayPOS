@@ -68,7 +68,7 @@ public final class SupabaseClient implements AutoCloseable {
     private final Object authLock = new Object();
     private volatile Session session;
     private volatile boolean closed;
-    private long authGeneration;
+    private volatile long authGeneration;
     private CompletableFuture<Session> refreshFlight;
     private ScheduledFuture<?> refreshTimer;
     private final RealtimeSubscription realtime;
@@ -120,6 +120,7 @@ public final class SupabaseClient implements AutoCloseable {
 
     public boolean isLoggedIn() { return !closed && session != null; }
     public String currentEmail() { Session current = session; return current == null ? "" : current.email(); }
+    public long sessionGeneration() { return authGeneration; }
 
     /** Clears local state immediately; revokes only this client's Supabase Auth session. */
     public CompletableFuture<Void> logout() {
@@ -145,12 +146,12 @@ public final class SupabaseClient implements AutoCloseable {
 
     /** Dock reuses POS Auth; reads never claim or dispatch a command. */
     public CompletableFuture<JsonNode> dockCards() {
-        return async(() -> rest("GET", "dock_cards_simple?select=card_id,current_bill_id,active_cap_command_id,picked_up_cap_id,needs_check,present,rf_online,alarm,servo_busy,servo_calibrated,last_seen_at,fault,last_return_cap_id&dock_id=eq.DOCK_01&order=card_id", null, false));
+        return dockRequest("GET", "dock_card_status?select=card_id,current_bill_id,active_cap_command_id,picked_up_cap_id,needs_check,present,rf_online,alarm,servo_busy,servo_calibrated,age_us,fault,last_return_cap_id&dock_id=eq.DOCK_01&order=card_id", null);
     }
 
     public CompletableFuture<JsonNode> dockCommand(UUID commandId) {
         Objects.requireNonNull(commandId);
-        return async(() -> rest("GET", "dock_commands_simple?command_id=eq." + commandId, null, false));
+        return dockRequest("GET", "dock_commands_simple?command_id=eq." + commandId, null);
     }
 
     public CompletableFuture<JsonNode> submitDockCommand(UUID commandId, int cardId, vn.pos.dock.DockTransport.Op op, UUID billId) {
@@ -159,13 +160,25 @@ public final class SupabaseClient implements AutoCloseable {
         ObjectNode body = json.createObjectNode().put("p_command_id", commandId.toString())
                 .put("p_card_id", cardId).put("p_op", op.name());
         if (billId == null) body.putNull("p_bill_id"); else body.put("p_bill_id", billId.toString());
-        return async(() -> rest("POST", "rpc/rpc_dock_simple_submit", body, false));
+        return dockRequest("POST", "rpc/rpc_dock_simple_submit", body);
     }
 
     public CompletableFuture<JsonNode> confirmDockCard(int cardId, UUID expectedCapId) {
         ObjectNode body = json.createObjectNode().put("p_card_id", cardId);
         if (expectedCapId == null) body.putNull("p_expected_cap_id"); else body.put("p_expected_cap_id", expectedCapId.toString());
-        return async(() -> rest("POST", "rpc/rpc_dock_simple_confirm_card", body, false));
+        return dockRequest("POST", "rpc/rpc_dock_simple_confirm_card", body);
+    }
+
+    public CompletableFuture<JsonNode> resetDockCards(UUID expected1, UUID expected2, UUID commandId) {
+        ObjectNode body = json.createObjectNode().put("p_expected_cap_1", Objects.toString(expected1, null))
+                .put("p_expected_cap_2", Objects.toString(expected2, null))
+                .put("p_command_id", commandId.toString());
+        return dockRequest("POST", "rpc/rpc_dock_simple_reset_cards", body);
+    }
+
+    private CompletableFuture<JsonNode> dockRequest(String method, String path, JsonNode body) {
+        long generation = authGeneration; // An old queued request must never borrow a subsequent login.
+        return async(() -> rest(method, path, body, false, generation));
     }
 
     public CompletableFuture<List<Category>> categories() {
@@ -335,12 +348,18 @@ public final class SupabaseClient implements AutoCloseable {
     }
 
     private JsonNode rest(String method, String path, JsonNode body, boolean payment) {
+        return rest(method, path, body, payment, authGeneration);
+    }
+
+    private JsonNode rest(String method, String path, JsonNode body, boolean payment, long generation) {
         Session current = usableSession(false, null).join();
+        if (generation != authGeneration) throw expired();
         try {
             return exchange(method, "/rest/v1/" + path, body, current.accessToken(), payment);
         } catch (ApiException error) {
             if (error.status() != 401) throw error;
             Session refreshed = usableSession(true, current).join();
+            if (generation != authGeneration) throw expired();
             return exchange(method, "/rest/v1/" + path, body, refreshed.accessToken(), payment);
         }
     }
@@ -486,8 +505,9 @@ public final class SupabaseClient implements AutoCloseable {
             case "DOCK_CARD_NOT_READY" -> "Khe đích chưa đủ presence/RF/alarm/servo/hiệu chuẩn hoặc snapshot quá cũ.";
             case "DOCK_BILL_MAPPING_MISMATCH" -> "Thẻ đã đổi liên kết đơn; đọc lại trước thao tác.";
             case "DOCK_CAP_CAS_MISMATCH" -> "CAP đã đổi sau khi mở xác nhận; kiểm tra lại đúng thẻ/CAP.";
-            case "DOCK_MANUAL_CHECK_NOT_SAFE" -> "Xác nhận cần PRESENT mới, alarm OFF và servo IDLE.";
+            case "DOCK_MANUAL_CHECK_NOT_SAFE" -> "Khe cần có thẻ, thẻ ngừng rung và servo đứng yên theo dữ liệu trong 5 giây gần nhất.";
             case "DOCK_CAP_STILL_IN_FLIGHT" -> "CAP còn trong ngân sách thực thi 30s; chưa được xác nhận ngoại lệ.";
+            case "DOCK_COMMAND_STILL_IN_FLIGHT" -> "Dock còn lệnh chờ hoặc vừa gửi (Cấp/Gọi/Dừng). Chờ lệnh kết thúc rồi đặt lại.";
             default -> status == 401 ? "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại."
                     : status == 403 ? "Tài khoản không có quyền thực hiện thao tác này."
                     : status == 429 ? "Quá nhiều yêu cầu. Vui lòng chờ rồi thử lại."
@@ -504,7 +524,7 @@ public final class SupabaseClient implements AutoCloseable {
             case "DOCK_INVALID_COMMAND", "DOCK_INVALID_CARD", "DOCK_COMMAND_PAYLOAD_CONFLICT",
                  "DOCK_BILL_NOT_FOUND", "DOCK_BILL_NOT_ELIGIBLE", "DOCK_KITCHEN_NOT_DONE", "DOCK_NOT_PROVISIONED",
                  "DOCK_CARD_NOT_READY", "DOCK_BILL_MAPPING_MISMATCH", "DOCK_CAP_CAS_MISMATCH",
-                 "DOCK_MANUAL_CHECK_NOT_SAFE", "DOCK_CAP_STILL_IN_FLIGHT" -> serverMessage;
+                 "DOCK_MANUAL_CHECK_NOT_SAFE", "DOCK_CAP_STILL_IN_FLIGHT", "DOCK_COMMAND_STILL_IN_FLIGHT" -> serverMessage;
             default -> switch (serverCode) {
                 case "42501", "22023", "55000", "P0002", "23503", "23505", "invalid_credentials", "email_not_confirmed",
                      "refresh_token_not_found", "refresh_token_already_used", "over_request_rate_limit", "PGRST301", "PGRST303" -> serverCode;

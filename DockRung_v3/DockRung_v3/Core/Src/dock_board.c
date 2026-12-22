@@ -105,7 +105,7 @@ static void servo(void *context,uint8_t card,uint16_t pulse) {
     /* Preload was transferred before enabling output; never emit a stale boot pulse. */
     if(!(TIM4->CCER&bit)){TIM4->EGR=TIM_EGR_UG;TIM4->CCER|=bit;}
 }
-static void led(void *context,uint8_t card,bool on) {(void)context;pin(GPIOB,card==1?GPIO_PIN_12:GPIO_PIN_13,on);}
+static void led(void *context,uint8_t card,bool on) {(void)context;pin(GPIOB,card==1?GPIO_PIN_13:GPIO_PIN_12,on);}
 static void buzzer(void *context,bool on) {(void)context;pin(GPIOA,GPIO_PIN_8,on);}
 DockIo dock_board_io(void) {DockIo io={send_frame,radio_start,radio_poll,servo,led,buzzer,0};return io;}
 static void gpio(uint32_t pins,uint32_t mode,uint32_t pull,GPIO_TypeDef *port) {
@@ -116,7 +116,7 @@ void dock_board_init(void) {
     __HAL_RCC_USART1_CLK_ENABLE();__HAL_RCC_TIM4_CLK_ENABLE();
     CoreDebug->DEMCR|=CoreDebug_DEMCR_TRCENA_Msk;DWT->CYCCNT=0;DWT->CTRL|=DWT_CTRL_CYCCNTENA_Msk;
     pin(GPIOA,GPIO_PIN_4,true);pin(GPIOA,GPIO_PIN_8,false);pin(GPIOB,GPIO_PIN_0|GPIO_PIN_12|GPIO_PIN_13,false);
-    /* Servo pins remain LOW until TIM4 channels are explicitly enabled by CAP. */
+    /* Start LOW; only the core's calibrated move enables a TIM4 channel. */
     pin(GPIOB,GPIO_PIN_6|GPIO_PIN_7,false);
     gpio(GPIO_PIN_4|GPIO_PIN_8,GPIO_MODE_OUTPUT_PP,GPIO_NOPULL,GPIOA);
     gpio(GPIO_PIN_0|GPIO_PIN_12|GPIO_PIN_13,GPIO_MODE_OUTPUT_PP,GPIO_NOPULL,GPIOB);

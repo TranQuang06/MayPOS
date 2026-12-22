@@ -12,6 +12,8 @@ public interface DockTransport {
     CompletableFuture<JsonNode> receipt(UUID commandId);
     CompletableFuture<JsonNode> submit(UUID commandId, int cardId, Op op, UUID billId);
     CompletableFuture<JsonNode> confirmCard(int cardId, UUID expectedCapId);
+    CompletableFuture<JsonNode> resetCards(UUID expected1, UUID expected2, UUID commandId);
+    long sessionGeneration();
     boolean isLoggedIn();
     String currentEmail();
 
@@ -23,6 +25,10 @@ public interface DockTransport {
                 return client.submitDockCommand(id, card, op, bill);
             }
             public CompletableFuture<JsonNode> confirmCard(int card, UUID cap) { return client.confirmDockCard(card, cap); }
+            public CompletableFuture<JsonNode> resetCards(UUID first, UUID second, UUID id) {
+                return client.resetDockCards(first, second, id);
+            }
+            public long sessionGeneration() { return client.sessionGeneration(); }
             public boolean isLoggedIn() { return client.isLoggedIn(); }
             public String currentEmail() { return client.currentEmail(); }
         };

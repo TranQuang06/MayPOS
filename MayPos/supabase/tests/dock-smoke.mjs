@@ -219,13 +219,60 @@ try {
   same(await state(), beforeReturnCards, 'Return upgrade preserves queued mapping and DONE mapping with existing pickup proof byte-for-byte');
   same((await owner.query('select * from public.dock_commands_simple order by command_order')).rows, beforeReturnReceipts, 'Return upgrade preserves complete command/receipt history');
   same((await owner.query('select * from auth.users order by id')).rows, beforeReturnAuth, 'Return upgrade preserves Auth users');
+  await owner.query(await readFile(new URL('../migrations/202612070001_dock_card_status.sql', import.meta.url), 'utf8'));
+  same(await simpleSecurity(), oldSecurity, 'Status upgrade preserves RPC signatures, ownership and grants');
+  const legacyHomeUpgrade = await readFile(new URL('../migrations/202612070003_dock_legacy_home.sql', import.meta.url), 'utf8');
+  const refusesLegacyUpgrade = async reason => {
+    await assert.rejects(owner.query(legacyHomeUpgrade), e => e.code === '55000' && e.message === reason);
+    assertions++;
+    await owner.query('rollback');
+  };
+  await refusesLegacyUpgrade('DOCK_HOME_MIGRATION_REQUIRED');
+  await owner.query(await readFile(new URL('../migrations/202612070002_dock_reset_cards.sql', import.meta.url), 'utf8'));
+  same((await simpleSecurity()).filter(x => x.proname !== 'rpc_dock_simple_reset_cards'), oldSecurity,
+    'HOME preserves existing RPC signatures, ownership and grants');
+  same(await state(), beforeReturnCards, 'Installing the reset action does not reset live mappings or observations');
+  same((await owner.query('select * from public.dock_commands_simple order by command_order')).rows, beforeReturnReceipts, 'Installing reset does not finalize or remove pending commands');
+  // Seed an old HOME receipt around cutover without disturbing the populated CAP fixtures.
+  const oldHomeId = '00000000-0000-4000-8000-000000000003';
+  await owner.query(`insert into public.dock_commands_simple(command_id,dock_id,card_id,op,created_by,created_at,expires_at,request_payload)
+    select $1::uuid,'DOCK_01',1,'HOME',$2,t,t+interval '10 seconds',
+      jsonb_build_object('command_id',$1::uuid,'card_id',1,'op','HOME','bill_id',null,'expected_cap_1',null,'expected_cap_2',null)
+    from (select clock_timestamp() t) clock`, [oldHomeId, ids.pos]);
+  await refusesLegacyUpgrade('DOCK_HOME_PENDING');
+  const markSent = id => owner.query("update public.dock_commands_simple set status='SENT',sent_at=clock_timestamp() where command_id=$1", [id]);
+  await markSent(oldHomeId);
+  await refusesLegacyUpgrade('DOCK_HOME_PENDING');
+  await report(null, [result(oldHomeId, 'UNKNOWN', 'MCU_RESET')]);
+  const newHomeId = () => `444f434b-${randomUUID().slice(9,14)}8${randomUUID().slice(15)}`;
+  const collisionId = newHomeId();
+  await submit(1, 'STOP', null, collisionId);
+  await refusesLegacyUpgrade('DOCK_RESERVED_COMMAND_PENDING');
+  await markSent(collisionId);
+  await report(null, [result(collisionId)]);
+  const beforeLegacyRows = (await owner.query('select * from public.dock_commands_simple order by command_order')).rows;
+  const beforeLegacySecurity = await simpleSecurity();
+  await owner.query(legacyHomeUpgrade);
+  same(await simpleSecurity(), beforeLegacySecurity, 'Legacy HOME preserves RPC identity and privileges');
+  same(await state(), beforeReturnCards, 'Legacy HOME upgrade leaves existing mappings and proof intact');
+  same((await owner.query('select * from public.dock_commands_simple order by command_order')).rows, beforeLegacyRows,
+    'Legacy HOME upgrade preserves old command records and final receipts exactly');
+  same((await report(null, [result(oldHomeId, 'DONE', 'HOME_DONE')])).rejected_results,
+    [{command_id:oldHomeId, reason:'FINAL_MISMATCH'}], 'Retired HOME cannot acquire a new completion after upgrade');
   // Explicit returns still take precedence without requiring a new physical observation.
   same((await report(null, [], [returned(oldDone.command_id)])).returns_ack[0].code, 'APPLIED', 'Pre-upgrade DONE still accepts an explicit matching return');
   await ageQueue(oldQueued.command_id); await fetch();
   check((await state()).every(c => c.active_cap_command_id === null && c.picked_up_cap_id === null), 'Old queued expiry and old DONE return clear only their own mappings/proof');
   // Restore only these local fixture observations for the unchanged 001 regressions below.
   await owner.query("update public.dock_cards_simple set present='UNKNOWN',rf_online=null,alarm='UNKNOWN',servo_busy=false,servo_calibrated=false,last_seen_at=null,fault=null");
+  await denied(anon, 'select * from public.dock_card_status', [], '42501');
+  for (const client of [pos, admin, device]) {
+    same((await client.query('select age_us from public.dock_card_status order by card_id')).rows,
+      [{age_us: null}, {age_us: null}], 'Visible unobserved cards have no age');
+    await denied(client, 'update public.dock_card_status set needs_check=false', [], '42501');
+  }
   for (const client of [kitchen, stranger]) {
+    same((await client.query('select * from public.dock_card_status')).rowCount, 0, 'View enforces underlying caller RLS');
     same((await client.query('select * from public.dock_cards_simple')).rowCount, 0, 'Kitchen/unassigned cannot read dock cards');
     same((await client.query('select * from public.dock_commands_simple')).rowCount, 0, 'Kitchen/unassigned cannot read queue');
     await denied(client, 'select public.rpc_dock_simple_fetch()', [], '42501');
@@ -392,9 +439,17 @@ try {
     await assert.rejects(submit(1, 'CAP', bills[4].id_bill), error => error.code === '55000'); assertions++;
   }
   await report(physical);
-  await owner.query("update public.dock_cards_simple set last_seen_at=clock_timestamp()-interval '6 seconds' where card_id=1");
-  await assert.rejects(submit(1, 'CAP', bills[4].id_bill), error => error.code === '55000'); assertions++;
-  await assert.rejects(confirm(1), error => error.code === '55000'); assertions++;
+  for (const seconds of [-6, 60]) {
+    await owner.query("update public.dock_cards_simple set last_seen_at=clock_timestamp()+$1*interval '1 second' where card_id=1", [seconds]);
+    const age = (await pos.query(`select age_us, pg_typeof(age_us)::text as type,
+      (extract(epoch from statement_timestamp()) - extract(epoch from last_seen_at)) * 1000000 as expected
+      from public.dock_card_status where card_id=1`)).rows[0];
+    same(age.type, 'bigint', 'Age is a signed PostgreSQL bigint');
+    same(Number(age.age_us), Number(age.expected), 'Age retains microseconds relative to this query');
+    check(seconds < 0 ? Number(age.age_us) > 5000000 : Number(age.age_us) < 0, 'Stale and future observations remain distinguishable');
+    await assert.rejects(submit(1, 'CAP', bills[4].id_bill), error => error.message === 'DOCK_CARD_NOT_READY'); assertions++;
+    await assert.rejects(confirm(1), error => error.message === 'DOCK_MANUAL_CHECK_NOT_SAFE'); assertions++;
+  }
   await report(physical);
   const pending = (await submit(1, 'CAP', bills[4].id_bill)).command;
   await ageQueue(pending.command_id);
@@ -554,6 +609,186 @@ try {
   } finally { await completionClient.query('rollback'); }
   await report(physical);
   same((await state())[0].active_cap_command_id, null, 'The persisted pre-transaction pickup also reconciles normally after fixture rollback');
+  const resetSql = 'select public.rpc_dock_simple_reset_cards($1,$2,$3) value';
+  const reset = async (cap1, cap2, id = newHomeId(), client = pos) => (await client.query(resetSql, [cap1, cap2, id])).rows[0].value;
+  const refuses = async (request, reason, code = '55000') => {
+    await assert.rejects(request, e => e.code === code && e.message === reason);
+    assertions++;
+  };
+  const refusesReset = (cap1, cap2, reason) => refuses(reset(cap1, cap2), reason);
+  for (const client of [anon, kitchen, device, stranger]) await denied(client, resetSql, [null, null, randomUUID()], '42501');
+  same((await owner.query("select has_function_privilege('service_role','public.rpc_dock_simple_reset_cards(uuid,uuid,uuid)','execute') as allowed")).rows[0].allowed,
+    false, 'HOME has no service role grant');
+  await refuses(reset(null, null, null), 'DOCK_INVALID_COMMAND', '22023');
+  await refuses(reset(null, null, '00000000-0000-0000-0000-000000000000'), 'DOCK_INVALID_COMMAND', '22023');
+  await refuses(reset(null, null, oldHomeId), 'DOCK_INVALID_COMMAND', '22023');
+  await refuses(reset(null, null, '444f434b-1234-4000-8000-000000000001'), 'DOCK_INVALID_COMMAND', '22023');
+  await refuses(reset(null, null, '444f434b-1234-8000-7000-000000000001'), 'DOCK_INVALID_COMMAND', '22023');
+  await refuses(reset(null, null, collisionId), 'DOCK_COMMAND_PAYLOAD_CONFLICT', '22023');
+  for (const op of ['CAP', 'CALL', 'STOP']) await refuses(submit(1, op, bills[7].id_bill, newHomeId()), 'DOCK_INVALID_COMMAND', '22023');
+  await refuses(submit(1, 'HOME'), 'DOCK_INVALID_COMMAND', '22023');
+
+  const cap1 = (await submit(1, 'CAP', bills[7].id_bill)).command.command_id;
+  await refusesReset(cap1, null, 'DOCK_COMMAND_STILL_IN_FLIGHT');
+  await fetch(); await report(null, [result(cap1, 'UNKNOWN', 'MCU_RESET')]);
+  // A competing POS reserves card 2 under the same transaction lock as reset.
+  await pos2.query('begin');
+  const cap2 = (await submit(2, 'CAP', bills[8].id_bill, randomUUID(), pos2)).command.command_id;
+  const staleReset = refusesReset(cap1, null, 'DOCK_CAP_CAS_MISMATCH');
+  await pos2.query('commit');
+  await staleReset;
+  same((await state()).map(c => c.active_cap_command_id), [cap1, cap2], 'Stale pair CAS cannot clear either the original or replacement mapping');
+  await refusesReset(null, cap2, 'DOCK_CAP_CAS_MISMATCH');
+  await fetch();
+  await refusesReset(cap1, cap2, 'DOCK_COMMAND_STILL_IN_FLIGHT');
+  await ageSent(cap2, 31);
+  for (const unsafe of ["present='ABSENT'", "present='UNKNOWN'", 'servo_busy=true', 'servo_calibrated=false', 'rf_online=false',
+    "alarm='UNKNOWN'", "alarm='ON'", 'last_seen_at=null', "last_seen_at=clock_timestamp()-interval '6 seconds'",
+    "last_seen_at=clock_timestamp()+interval '1 minute'"]) {
+    await owner.query(`update public.dock_cards_simple set ${unsafe} where card_id=2`);
+    const before = await state();
+    await refusesReset(cap1, cap2, 'DOCK_MANUAL_CHECK_NOT_SAFE');
+    same(await state(), before, 'Unsuitable second card rolls back the entire reset');
+    await report(physical);
+  }
+  const oldSent = [cap2];
+  for (const [card, op] of [[1, 'CALL'], [2, 'STOP']]) {
+    const id = (await submit(card, op, op === 'CALL' ? bills[7].id_bill : null)).command.command_id;
+    await refusesReset(cap1, cap2, 'DOCK_COMMAND_STILL_IN_FLIGHT');
+    await fetch();
+    await refusesReset(cap1, cap2, 'DOCK_COMMAND_STILL_IN_FLIGHT');
+    same((await command(cap2)).status, 'SENT', 'Blocked reset does not finalize eligible old SENT commands');
+    await ageSent(id, 31);
+    oldSent.push(id);
+  }
+  await report(pickup(cap1, 1, 'PRESENT'));
+  const beforeReset = await state();
+  const doneHistory = await command(cap1);
+  const preservedCard = ({current_bill_id, active_cap_command_id, picked_up_cap_id, needs_check, updated_at, ...rest}) => rest;
+  const homeId = newHomeId();
+  const homeDone = id => result(id, 'DONE', 'HOME_DONE');
+  const repeated = await Promise.all([reset(cap1, cap2, homeId, admin), reset(cap1, cap2, homeId, pos2)]);
+  same(repeated.map(x => x.code).sort(), ['EXISTING', 'OK'], 'Concurrent identical HOME requests create one command');
+  same(repeated[0].command, repeated[1].command, 'HOME dedup returns the same current receipt');
+  const { command_order: homeOrder } = repeated[0].command;
+  check(/^[1-9][0-9]*$/.test(homeOrder) && typeof homeOrder === 'string', 'HOME order is a decimal string');
+  same(repeated[0].command, {command_id:homeId, command_order:homeOrder, card_id:1, op:'HOME', bill_id:null, status:'QUEUED', reason:null},
+    'Queued HOME uses card 1 as its dock-wide address, with no bill');
+  same(await state(), beforeReset, 'Queuing HOME does not clear either mapping, proof, needs_check, or observations');
+  await refuses(reset(cap1, null, homeId), 'DOCK_COMMAND_PAYLOAD_CONFLICT', '22023');
+  await refuses(reset(cap1, cap2, cap1), 'DOCK_INVALID_COMMAND', '22023');
+  await refuses(submit(1, 'STOP', null, homeId), 'DOCK_INVALID_COMMAND', '22023');
+  same((await report(null, [homeDone(homeId)])).rejected_results, [{command_id:homeId, reason:'NOT_SENT'}],
+    'Unsent HOME DONE cannot release either link');
+  same(await state(), beforeReset, 'Premature DONE changes neither card');
+  same(await command(cap1), doneHistory, 'Existing final receipt is untouched');
+  for (const id of oldSent) {
+    same((await command(id)).result_payload, {status:'UNKNOWN',reason:'MANUAL_RESET'}, 'Old SENT CAP/CALL/STOP is terminal without inventing completion');
+    same((await report(null, [result(id)])).rejected_results, [{command_id:id, reason:'FINAL_MISMATCH'}], 'Late result cannot replace the reset receipt');
+  }
+  const blockedDuringHome = async () => {
+    await refusesReset(cap1, cap2, 'DOCK_COMMAND_STILL_IN_FLIGHT');
+    await refuses(submit(2, 'CAP', bills[7].id_bill), 'DOCK_HOME_PENDING');
+    await refuses(submit(1, 'CALL'), 'DOCK_HOME_PENDING');
+    await refuses(confirm(2, cap2), 'DOCK_HOME_PENDING');
+  };
+  await blockedDuringHome();
+  const priorityStop = (await submit(2, 'STOP')).command.command_id;
+  const claimedStop = (await fetch()).command;
+  same([claimedStop.command_id, claimedStop.op, claimedStop.card_id], [priorityStop, 'STOP', 2],
+    'Ordinary STOP preserves its wire operation and priority over queued HOME');
+  same((await report(null, [result(priorityStop)])).results_ack, [priorityStop], 'Ordinary STOP still accepts legacy DONE/NONE');
+  same((await command(priorityStop)).status, 'DONE', 'Ordinary STOP DONE/NONE stays DONE');
+  const claimedHome = (await fetch()).command;
+  same({id:claimedHome.command_id, card:claimedHome.card_id, op:claimedHome.op}, {id:homeId, card:1, op:'STOP'},
+    'Device claims a dock-wide HOME as a legacy STOP on card 1');
+  await ageSent(homeId, 31);
+  await blockedDuringHome();
+  same((await reset(cap1, cap2, homeId)).command.status, 'SENT', 'Same UUID reports current HOME status even when another HOME would be rejected');
+  const sentStop = (await submit(1, 'STOP')).command.command_id;
+  same((await fetch()).command.command_id, sentStop, 'STOP still passes while HOME is SENT and HOME does not replay');
+  await report(physical, [result(sentStop)]);
+  same((await state()).map(c => c.active_cap_command_id), [cap1, cap2],
+    'Status with cleared device pickup proof before the HOME receipt does not reconcile tracked links');
+  const beforeDone = await state();
+  same((await report(null, [homeDone(homeId)])).results_ack, [homeId], 'SENT HOME DONE/HOME_DONE is acknowledged');
+  const afterReset = await state();
+  check(afterReset.every(c => c.current_bill_id === null && c.active_cap_command_id === null && c.picked_up_cap_id === null && !c.needs_check),
+    'HOME DONE removes both links, pickup proof and needs_check atomically');
+  same(afterReset.map(preservedCard), beforeDone.map(preservedCard), 'HOME DONE preserves observations, device identity and the last real return');
+  same((await reset(cap1, cap2, homeId)).command.status, 'DONE', 'Dedup returns final HOME despite old expected CAPs');
+  await refusesReset(cap1, cap2, 'DOCK_CAP_CAS_MISMATCH');
+
+  const next = [(await submit(1, 'CAP', bills[7].id_bill)).command.command_id, (await submit(2, 'CAP', bills[8].id_bill)).command.command_id];
+  await fetch(); await fetch();
+  const nextTaken = pickup(next[0], 1, 'PRESENT');
+  nextTaken.cards[1].picked_up_cap_id = next[1];
+  await report(nextTaken, [...next.map(id => result(id)), homeDone(homeId)]);
+  const links = async () => (await state()).map(({ current_bill_id, active_cap_command_id, picked_up_cap_id, needs_check }) =>
+    ({ current_bill_id, active_cap_command_id, picked_up_cap_id, needs_check }));
+  same((await links()).map(c => c.active_cap_command_id), next, 'Old HOME DONE replay never releases new mappings');
+  const beforeFailure = await links();
+  const unconfirmedHome = (await reset(...next)).command.command_id;
+  await fetch();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    same((await report(physical, [result(unconfirmedHome)])).results_ack, [unconfirmedHome],
+      'Legacy STOP DONE/NONE for HOME is acknowledged, including exact retry');
+    same(await links(), beforeFailure, 'Unconfirmed HOME cannot release links, even when pickup proof disappears');
+  }
+  const unconfirmed = await command(unconfirmedHome);
+  same([unconfirmed.op, unconfirmed.status, unconfirmed.reason, unconfirmed.result_payload],
+    ['HOME', 'UNKNOWN', 'DOCK_HOME_UNCONFIRMED', {status:'DONE',reason:'NONE'}],
+    'Logical HOME is uncertain while the raw legacy device payload remains available for retry ACK');
+  same((await report(null, [homeDone(unconfirmedHome)])).rejected_results,
+    [{command_id:unconfirmedHome, reason:'FINAL_MISMATCH'}], 'A changed receipt cannot override final uncertainty');
+  same(await links(), beforeFailure, 'No late completion can release links after legacy DONE/NONE');
+  for (const terminal of ['FAILED', 'UNKNOWN', 'EXPIRED', 'RESULT_TIMEOUT']) {
+    const id = (await reset(...next)).command.command_id;
+    if (terminal === 'EXPIRED') {
+      await ageQueue(id);
+      same((await fetch()).command, null, 'Expired HOME is never dispatched');
+    } else {
+      same((await fetch()).command.command_id, id, 'Fresh HOME attempt is dispatchable again');
+      if (terminal === 'RESULT_TIMEOUT') {
+        await ageSent(id, 61);
+        same((await fetch()).command, null, 'Orphaned HOME is never dispatched again');
+      } else {
+        await report(physical, [result(id, terminal, terminal === 'FAILED' ? 'NOT_CALIBRATED' : 'MCU_RESET')]);
+      }
+    }
+    const receipt = await command(id);
+    same(receipt.status, terminal === 'RESULT_TIMEOUT' ? 'UNKNOWN' : terminal, 'HOME not-DONE records its own terminal outcome');
+    if (receipt.status === 'UNKNOWN') await report(physical);
+    same(await links(), beforeFailure, 'Non-DONE HOME and ambiguous post-HOME telemetry preserve links and pickup proof');
+    same((await report(null, [homeDone(id)])).rejected_results, [{command_id:id, reason:'FINAL_MISMATCH'}],
+      'Late DONE after non-DONE HOME cannot clear either link');
+  }
+
+  const conflictHome = (await reset(...next)).command.command_id;
+  await fetch();
+  // The public writers forbid replacement while HOME is pending. Force one as the owner to exercise the completion CAS.
+  const replaced = independent[1].command_id;
+  await owner.query('update public.dock_cards_simple set active_cap_command_id=$1,picked_up_cap_id=null where card_id=2', [replaced]);
+  const beforeConflict = await links();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    same((await report(physical, [homeDone(conflictHome)])).results_ack, [conflictHome], 'Physical DONE is acknowledged even when the pair CAS cannot commit');
+    same(await links(), beforeConflict, 'A replacement on either card rejects the entire HOME CAS');
+  }
+  const conflict = (await reset(...next, conflictHome)).command;
+  same([conflict.status, conflict.reason], ['UNKNOWN', 'DOCK_CAP_CAS_MISMATCH'], 'A physical DONE is not exposed as reset success after CAS mismatch');
+
+  const partialHome = (await reset(next[0], replaced)).command.command_id;
+  await fetch();
+  same((await report(null, [], [returned(next[0])])).returns_ack[0].code, 'APPLIED', 'Independent explicit return is allowed while HOME is pending');
+  same((await state()).map(c => c.active_cap_command_id), [null, replaced], 'An explicit return only clears its own card before HOME DONE');
+  await report(null, [homeDone(partialHome)]);
+  same((await state()).map(c => c.active_cap_command_id), [null, null], 'HOME DONE accepts one independently cleared card and clears the other');
+  const emptyHome = (await reset(null, null)).command.command_id;
+  await fetch();
+  const beforeEmpty = await state();
+  await report(null, [homeDone(emptyHome)]);
+  same((await command(emptyHome)).status, 'DONE', 'Manual HOME also works when neither card is assigned');
+  same(await state(), beforeEmpty, 'HOME DONE does not rewrite already clear cards');
   same(await snapshot(owner, relations, functions), baseline, 'All dock flows leave business/legacy rows, schema, ACLs, sequence and publications unchanged');
   console.log(`PASS: ${assertions} local simple-dock upgrade/security/concurrency assertions.`);
   console.log('LIMIT: isolated embedded PostgreSQL/Auth fixture and real provision SQL body only; no hosted apply/provision/drift/backup, psql CLI, Auth/JWT/PostgREST/Realtime, UART/RF or hardware proof.');

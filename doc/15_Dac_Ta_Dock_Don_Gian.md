@@ -73,9 +73,10 @@ Xác nhận **kết thúc lượt dùng thẻ** độc lập trạng thái bill:
 
 - Poll/HTTP lỗi chỉ báo offline và dừng nhận lệnh cloud mới; không khóa toàn bộ STM/RF. Nút local và PD4 tiếp tục hoạt động. Snapshot cũ không được cập nhật last_seen như dữ liệu mới.
 - ESP restart: trước nhận lệnh mới, đọc các command SENT của chính dock và report UNKNOWN, không phát lại chúng xuống UART. Thực hiện lặp cùng ID an toàn nếu HTTP mất phản hồi; không chạy lại servo để đối chiếu. QUEUED chưa từng giao chỉ được nhận nếu chưa hết hạn.
-- STM reset: tải/PWM OFF, tự poll STATUS từng thẻ, tự phát STAT; không replay lệnh đã mất RAM. ESP đang chờ kết quả phát hiện uptime quay lùi/reset hoặc hết30giây thì UNKNOWN, không tạo CAP mới. Không hứa exactly-once qua mất RAM.
+- STM32 khởi động ở PWM/tải OFF, sau đó lần lượt đưa các servo đã hiệu chuẩn về `rest_us` rồi tắt PWM; vẫn poll STATUS/STAT, không replay lệnh đã mất RAM hoặc tự gỡ đơn vì boot. ESP đang chờ kết quả phát hiện reset hoặc hết30giây thì UNKNOWN; không tự chạy lại.
 - Chỉ CAP đã SENT/chưa rõ mới đặt `needs_check` ở **khe đó**, giữ liên kết để người vận hành kiểm cơ khí; thẻ khác vẫn dùng được. CALL/STOP unknown không khóa dock hoặc biến thẻ thành đã trả.
 - Nếu reset làm mất cạnh trả, Java có thao tác ngoại lệ **Xác nhận đã kiểm tra khe** theo từng thẻ, hiển thị bill/CAP cũ và yêu cầu người vận hành thực sự đưa đúng thẻ về/PRESENT, tắt tải, kiểm không còn servo chạy. Đây không phải pairing hoặc bước bắt buộc mỗi boot; server CAS theo CAP hiện tại, không xóa bill/receipt lịch sử. Không tự xác nhận hộ người dùng.
+- **Đặt lại dock và hai thẻ** kiểm tra hai khe PRESENT, snapshot mới (0–5 giây), alarm OFF, servo IDLE và đã hiệu chuẩn, không còn lệnh xung đột. Dock nhận HOME, lần lượt đưa hai servo về vị trí nghỉ, không chạy xung đẩy. Chỉ khi dock báo DONE và CAP vẫn khớp thì server gỡ hai liên kết trong một giao dịch. Không giả trạng thái cảm biến, đổi đơn hay xóa lịch sử. Không có phản hồi góc servo: DONE xác nhận chu kỳ điều khiển, không chứng minh cơ cấu không kẹt.
 
 ## 6. UART đơn giản v2 — không có phiên
 
@@ -83,9 +84,10 @@ Chọn ASCII theo dòng để dễ quan sát, không JSON parser trên STM32. T�
 
 | Body | Ngữ nghĩa |
 |---|---|
-| `CMD\|uuid32\|order\|card\|CAP` hoặc CALL/STOP | order là positive bigint server trong miền1..INT64_MAX, card1/2; không có session/boot/epoch/allocation/CONFIG |
+| `CMD\|uuid32\|order\|card\|CAP` hoặc CALL/STOP | order là positive bigint server trong miền1..INT64_MAX, card1/2. HOME logic đi qua ESP32 cũ dưới dạng STOP/card1, với UUID dành riêng `444f434b-xxxx-8xxx-[89ab]xxx-xxxxxxxxxxxx`. Chỉ STM32 mới nhận dạng UUID đó là HOME cho cả hai servo. STOP bình thường giữ nguyên. |
 | `ACK\|uuid32\|ACCEPTED` hoặc DUPLICATE/REJECTED | Nhận frame, không chứng minh tác dụng vật lý; REJECTED vẫn có RES/FAILED với reason |
 | `RES\|uuid32\|result\|reason` | result DONE/FAILED/UNKNOWN; ví dụ `RES\|uuid32\|DONE\|NONE`; kết quả cuối theo command ID, không theo ACK |
+| `RES\|uuid32\|DONE\|HOME_DONE` | STM32 mới báo hoàn tất đưa cả hai servo về vị trí xuất phát. Supabase chỉ dùng xác nhận này để gỡ hai liên kết sau HOME; `DONE\|NONE` từ STOP của STM32 cũ không đủ. |
 | `STAT\|uptime\|present_mask\|rf_mask\|alarm_mask\|servo_card\|calibrated_mask\|fault1\|fault2\|cap1\|cap2\|returned1\|returned2\|taken_mask` | Bit0 thẻ1/bit1 thẻ2; mask0..3; servo_card0/1/2; cap/returned UUID32 hoặc0. taken bit chỉ hợp lệ khi cap tương ứng khác0 và đã thấy người dùng rút sau CAP.14 body fields, tối đa256byte/CRC không đổi; không nhận dạng STAT cũ thiếu taken_mask |
 
 STAT đầu tiên chỉ phát sau khi debounce cảm biến khởi tạo xong (ít nhất30ms); trước STAT đầu tiên ESP report statusNULL, không tự dựng mask0 thành ABSENT. Khi rf_mask của một thẻ bằng0, alarm của thẻ đó report UNKNOWN, không suy OFF chỉ từ alarm_mask0; chưa có link không khẳng định module hỏng.
@@ -133,7 +135,7 @@ STM8 boot/reset outputOFF, không khôi phục rung từ flash. Không hứa ch�
 
 Index tối thiểu: queue(status,command_order), FK bill_id, unique current_bill_id khi khácNULL. Reserve/clear liên kết chỉ ở RPC; raw presence đơn lẻ không đủ, đối chiếu trả phải có proof CAP khớp theo§5.3. Không thêm index/policy vào bảng nghiệp vụ. Không cần bảng session/device config/epoch sequence mới hoặc log RF dài hạn.
 
-### 8.2 Bốn RPC, đọc bằng SELECT RLS
+### 8.2 RPC và quyền đọc
 
 Tên/chữ ký cố định, không overload hoặc alias sang RPC cũ:
 
@@ -143,6 +145,7 @@ Tên/chữ ký cố định, không overload hoặc alias sang RPC cũ:
 | `rpc_dock_simple_fetch()` | Device riêng; suy dock từ auth.uid. Expire QUEUED đã quá hạn, clear reservation CAP chỉ khi chắc chắn chưa SENT. SENT quá60giây chưa receipt được đánh UNKNOWN, giữ mapping/needs_check nếu là CAP; không tự gửi lại. Claim tối đa1 lệnh QUEUED theo STOP trước/order rồi đổi SENT trong cùng transaction, trả command_id/command_order dạng chuỗi/card_id/op/remaining_ms; không trả giá/món. **Không trả SENT để tự thực thi lại**. ESP tiếp tục polling khi có CAP chờ kết quả, có queue UART hữu hạn/slot STOP riêng |
 | `rpc_dock_simple_report(p_status jsonb,p_results jsonb,p_returns jsonb)` | Device; status null hoặc cards đúng2 theo§8.3; kết quả≤4/returns≤2. Fresh status mang picked_up_cap_id chỉ lưu proof khi khớp CAP hiện tại đã SENT của đúng dock/card. Null/stale pickup không xóa proof đúng. Receipt idempotent, UNKNOWN CAP giữ needs_check riêng khe; DONE chỉ xong chu kỳ. Return khớp CAP clear mapping/proof, kể cả cloud bỏ lỡ report lấy. Bổ sung đối chiếu từ proof đã lưu trước report + report vật lý mới PRESENT/idle theo§5.3, không phụ thuộc bill, không dùng presence đơn lẻ. Trả ACK cho ESP RAM, không ACK cloud→STM |
 | `rpc_dock_simple_confirm_card(p_card_id integer,p_expected_cap_id uuid default null)` | POS/admin, xác nhận ngoại lệ theo§5.4. Khóa/CAS đúng active CAP, PRESENT mới≤5giây, alarmOFF và servoIDLE; từ chối khi còn CAP SENT trong ngân sách30giây. Sau đối chiếu cho clear mapping/needs_check của CAP UNKNOWN, SENT đã quá30giây hoặc CAP DONE bị mất cạnh trả sau reset. Chỉ SENT chưa có receipt mới chuyển UNKNOWN; giữ receipt DONE/UNKNOWN hiện có. Không xóa bill/commands hoặc giả DONE |
+| `rpc_dock_simple_reset_cards(p_expected_cap_1 uuid,p_expected_cap_2 uuid,p_command_id uuid)` | POS/admin; tạo hoặc đọc lại một lệnh HOME, `card_id=1`, `bill_id=NULL`. So khớp liên kết hai khe và kiểm tra điều kiện §5.4. Chỉ kết quả HOME DONE hợp lệ mới gỡ cả hai liên kết; lỗi/chưa rõ không xác nhận trả thẻ. |
 
 RPC trả `{code,server_time,...}`; submit trả command record, fetch trả command hoặc null, report trả `results_ack`/`returns_ack`/`rejected_results`, confirm trả card. Dùng OK/EXISTING/EMPTY/REJECTED rõ nghĩa, lỗi SQLSTATE thông thường42501/22023/55000; không biến lỗi một command/schema thành khóa phiên toàn dock. Log RPC/HTTP code và mã lỗi đã lọc, không raw headers/token/body. Kết quả final không tự đổi từ UNKNOWN thành DONE do snapshot muộn; chỉ báo quan sát, không đẩy lại để xác minh.
 
@@ -333,8 +336,9 @@ Tạm đóng Java, mở file SQL Editor trên, copy toàn bộ vào Supabase SQL
   kiện chọn khe với Cấp thật; `cardAllocationIssues(int)` và
   `callBlockReason(OrderDetail)` cung cấp lý do cụ thể. Preview không đổi lượt
   chọn hoặc mở đường cấp khác với nghiệp vụ đã chốt.
-- `snapshotAgeForCard(int)` phân biệt mới/cũ/tương lai. Timestamp tương lai báo
-  lệch giờ và hướng dẫn đồng bộ Windows; vẫn chặn Cấp, không tăng cửa sổ ≤5s.
+- Độ mới của khe lấy từ view `dock_card_status`: Supabase tính tuổi theo giờ server,
+  Java cộng thời gian đơn điệu từ lúc bắt đầu đọc. Chỉ tuổi từ 0 đến 5 giây mới
+  hợp lệ, không phụ thuộc giờ Windows. Tuổi âm trên server phải chờ snapshot hợp lệ.
 - `canRetryBill`, `canRetryCard`, `billActionMessage` chỉ rõ lệnh chưa rõ có thể
   thử lại và giữ phản hồi thành công/lỗi qua poll. Retry giữ nguyên UUID/card/
   op/bill; không hiện nút vô tác dụng khi chưa có lệnh hoặc lệnh đã kết thúc.

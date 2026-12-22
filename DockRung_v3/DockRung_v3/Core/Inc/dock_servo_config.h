@@ -21,7 +21,7 @@
  * retract_ms/settle_ms are finite measured times. Human pickup has no deadline;
  * completion of this finite cycle does not prove the card was removed.
  * The ESP final RESULT timeout must exceed hold_ms+retract_ms+settle_ms plus
- * RF/UART budget; its default timeout is 30000ms. No PWM is enabled at boot.
+ * RF/UART budget; its default timeout is 30000ms. Normal boot homes at rest_us.
  * Zero values below intentionally fail calibration validation, never serve as
  * guessed servo endpoints or timing. CALL/STOP remain available without PWM.
  */

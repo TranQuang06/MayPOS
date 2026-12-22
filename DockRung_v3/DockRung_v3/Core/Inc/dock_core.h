@@ -9,12 +9,12 @@ enum { P_UNKNOWN, P_PRESENT, P_ABSENT };
 enum { S_IDLE, S_HOLD, S_RETRACT, S_SETTLE };
 enum { A_UNKNOWN, A_STOPPED, A_RUNNING };
 enum { L_UNKNOWN, L_UP, L_DOWN };
-enum { OP_CAP=1, OP_CALL, OP_STOP };
+enum { OP_CAP=1, OP_CALL, OP_STOP, OP_HOME };
 enum { RES_DONE, RES_FAILED, RES_UNKNOWN };
 enum { WHY_NONE, WHY_NO_CARD, WHY_BUSY, WHY_NOT_CALIBRATED,
        WHY_RF_TIMEOUT, WHY_RF_STALE, WHY_RF_FAULT, WHY_BUTTON,
        WHY_UART_TIMEOUT, WHY_EXPIRED, WHY_BAD_FRAME,
-       WHY_SUPERSEDED, WHY_MCU_RESET, WHY_COUNTER_EXHAUSTED };
+       WHY_SUPERSEDED, WHY_MCU_RESET, WHY_COUNTER_EXHAUSTED, WHY_HOME_DONE };
 typedef struct {
     bool calibrated;
     uint16_t rest_us, push_us;
@@ -52,6 +52,7 @@ typedef struct {
     DockReceipt receipts[DOCK_RECEIPTS];
     uint32_t now, boot_at, last_stat, rf_started, buzz_at;
     uint8_t receipt_next, servo_card, rf_card, rf_work, rf_attempts, poll_next;
+    uint8_t home_mask, home_receipt, home_failure;
     uint8_t rf_request[32], buzz_edges;
     bool rf_busy, stat_dirty, transport_fault, buzz_on;
 } Dock;

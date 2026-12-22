@@ -7,9 +7,10 @@ import org.junit.jupiter.api.Test;
 import vn.pos.api.ApiException;
 import vn.pos.core.Domain.*;
 import java.math.BigDecimal;
-import java.time.*;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.LongSupplier;
 import static org.junit.jupiter.api.Assertions.*;
 import static vn.pos.dock.DockTransport.Op.*;
 
@@ -17,6 +18,7 @@ public class DockCoordinatorTest {
     public static final ObjectMapper JSON = new ObjectMapper();
     private static final Instant NOW = Instant.parse("2026-11-19T10:00:00Z");
     public record Request(UUID commandId, int cardId, DockTransport.Op op, UUID billId) { }
+    public record ResetRequest(UUID first, UUID second, UUID commandId) { }
 
     /** In-memory cloud fixture: no credentials, HTTP, native COM, or physical effects. */
     public static final class Cloud implements DockTransport {
@@ -27,6 +29,9 @@ public class DockCoordinatorTest {
         public boolean timeout, offline, loggedIn = true;
         public String email = "pos@example.test";
         public CompletableFuture<JsonNode> nextState, nextSubmit, nextReceipt;
+        public final List<ResetRequest> resets = new ArrayList<>();
+        public CompletableFuture<JsonNode> nextReset;
+        public long sessionGeneration;
 
         public Cloud() {
             for (int id = 1; id <= 2; id++) rows.addObject().put("card_id", id).put("present", "UNKNOWN")
@@ -34,9 +39,10 @@ public class DockCoordinatorTest {
                     .put("servo_calibrated", false).put("needs_check", false).putNull("picked_up_cap_id");
         }
         public ObjectNode row(int id) { return (ObjectNode) rows.get(id - 1); }
-        public void available(int id, Instant seen) {
+        public void available(int id) {
             row(id).put("present", "PRESENT").put("rf_online", true).put("alarm", "OFF")
-                    .put("servo_busy", false).put("servo_calibrated", true).put("last_seen_at", seen.toString());
+                    .put("servo_busy", false).put("servo_calibrated", true).put("age_us", 0L)
+                    .put("last_seen_at", NOW.toString());
         }
         public void assign(int id, UUID bill, UUID cap, boolean check) {
             row(id).put("current_bill_id", bill.toString()).put("active_cap_command_id", cap.toString())
@@ -46,6 +52,10 @@ public class DockCoordinatorTest {
             ObjectNode receipt = receipts.get(id);
             if (receipt == null) receipt = JSON.createObjectNode().put("command_id", id.toString());
             receipts.put(id, receipt.put("status", status).put("reason", reason));
+            if ("HOME".equals(receipt.path("op").asText()) && "DONE".equals(status) && "HOME_DONE".equals(reason))
+                for (int card = 1; card <= 2; card++)
+                    row(card).putNull("current_bill_id").putNull("active_cap_command_id")
+                            .putNull("picked_up_cap_id").put("needs_check", false);
         }
         public CompletableFuture<JsonNode> cards() {
             if (nextState != null) { var f = nextState; nextState = null; return f; }
@@ -81,21 +91,37 @@ public class DockCoordinatorTest {
                 return CompletableFuture.failedFuture(new ApiException(409, "55000", "CAS conflict", false));
             row(id).putNull("current_bill_id").putNull("active_cap_command_id").putNull("picked_up_cap_id").put("needs_check", false);
             ObjectNode response = JSON.createObjectNode().put("code", "OK").put("server_time", NOW.toString());
-            response.set("card", row(id).deepCopy());
+            ObjectNode card = row(id).deepCopy();
+            card.remove("age_us"); // Confirmation returns the base-table row, not the status view.
+            response.set("card", card);
             return CompletableFuture.completedFuture(response);
         }
+        public CompletableFuture<JsonNode> resetCards(UUID first, UUID second, UUID id) {
+            resets.add(new ResetRequest(first, second, id));
+            boolean existing = receipts.containsKey(id);
+            if (!existing && (!Objects.equals(Objects.toString(first, null), row(1).path("active_cap_command_id").asText(null))
+                    || !Objects.equals(Objects.toString(second, null), row(2).path("active_cap_command_id").asText(null))))
+                return CompletableFuture.failedFuture(new ApiException(400, "DOCK_CAP_CAS_MISMATCH", "CAP đã đổi.", false));
+            receipts.computeIfAbsent(id, ignored -> JSON.createObjectNode().put("command_id", id.toString())
+                    .put("command_order", "9223372036854775807").put("card_id", 1)
+                    .put("op", "HOME").put("status", "QUEUED").putNull("reason").putNull("bill_id"));
+            if (nextReset != null) { var f = nextReset; nextReset = null; return f; }
+            return CompletableFuture.completedFuture(homeResponse(id, existing ? "EXISTING" : "OK"));
+        }
+        ObjectNode homeResponse(UUID id, String code) {
+            return JSON.createObjectNode().put("code", code).set("command", receipts.get(id).deepCopy());
+        }
+        public long sessionGeneration() { return sessionGeneration; }
         public boolean isLoggedIn() { return loggedIn; }
         public String currentEmail() { return email; }
     }
 
-    private static final class Time extends Clock {
-        Instant now = NOW;
-        public ZoneId getZone() { return ZoneOffset.UTC; }
-        public Clock withZone(ZoneId zone) { return this; }
-        public Instant instant() { return now; }
+    private static final class Time implements LongSupplier {
+        long nanos;
+        public long getAsLong() { return nanos; }
     }
     private DockCoordinator coordinator(Cloud cloud) {
-        return new DockCoordinator(cloud, Runnable::run, () -> {}, Clock.fixed(NOW, ZoneOffset.UTC));
+        return new DockCoordinator(cloud, Runnable::run, () -> {}, () -> 0L);
     }
     private OrderDetail order(UUID bill, boolean paid, boolean received, boolean done, boolean ended) {
         return new OrderDetail(new Order(bill.toString(), "LOCAL-001", UUID.randomUUID().toString(), "",
@@ -106,6 +132,176 @@ public class DockCoordinatorTest {
     }
     private OrderDetail eligible() { return order(UUID.randomUUID(), true, true, false, false); }
 
+    @Test void resetRequiresBothRecentPhysicalObservationsButNotAllocationEligibility() {
+        Cloud c = new Cloud();
+        Time time = new Time();
+        c.available(1); c.available(2);
+        UUID cap = UUID.randomUUID(); c.assign(1, UUID.randomUUID(), cap, true);
+        c.row(1).putNull("rf_online").put("age_us", 5_000_000);
+        try (DockCoordinator d = new DockCoordinator(c, Runnable::run, () -> {}, time)) {
+            d.refresh(); assertTrue(d.resetBlockReason().isEmpty());
+            ++time.nanos; assertTrue(d.resetBlockReason().contains("Khe 1")); d.resetCards(cap, null);
+            c.available(1);
+            for (String unsafe : List.of("negative", "missing", "stale", "absent", "alarm", "busy", "unknown-servo", "uncalibrated")) {
+                c.available(2);
+                switch (unsafe) {
+                    case "negative" -> c.row(2).put("age_us", -1);
+                    case "missing" -> c.row(2).remove("age_us");
+                    case "stale" -> c.row(2).put("age_us", 5_000_001);
+                    case "absent" -> c.row(2).put("present", "ABSENT");
+                    case "alarm" -> c.row(2).put("alarm", "UNKNOWN");
+                    case "busy" -> c.row(2).put("servo_busy", true);
+                    case "unknown-servo" -> c.row(2).remove("servo_busy");
+                    case "uncalibrated" -> c.row(2).put("servo_calibrated", false);
+                }
+                d.refresh(); assertFalse(d.resetBlockReason().isBlank(), unsafe); d.resetCards(cap, null);
+            }
+            c.rows.remove(1); d.refresh(); assertTrue(d.resetBlockReason().contains("Khe 2")); d.resetCards(cap, null);
+            assertTrue(c.resets.isEmpty()); assertTrue(c.sent.isEmpty());
+        }
+    }
+
+    @Test void resetNeverSubstitutesNewerCapOnEitherSideOfTheNetwork() {
+        Cloud c = new Cloud(); c.available(1); c.available(2);
+        UUID old = UUID.randomUUID(), newer = UUID.randomUUID(), last = UUID.randomUUID();
+        c.assign(2, UUID.randomUUID(), old, true);
+        try (DockCoordinator d = coordinator(c)) {
+            d.refresh(); c.assign(2, UUID.randomUUID(), newer, true); d.refresh();
+            d.resetCards(null, old);
+            assertTrue(c.resets.isEmpty()); assertTrue(d.resetFeedback().contains("CAP"));
+            c.assign(1, UUID.randomUUID(), last, true); // Server changed after last GET.
+            d.resetCards(null, newer);
+            assertEquals(1, c.resets.size());
+            assertNull(c.resets.getFirst().first());
+            assertEquals(newer, c.resets.getFirst().second());
+            assertTrue(d.resetFeedback().contains("CAP")); assertEquals(last, d.card(1).activeCapId());
+            assertEquals(newer, d.card(2).activeCapId());
+            d.resetCards(last, newer);
+            var reset = c.resets.getLast();
+            assertEquals(last, reset.first()); assertEquals(newer, reset.second());
+            assertEquals(last, d.card(1).activeCapId()); assertEquals(newer, d.card(2).activeCapId());
+            c.result(reset.commandId(), "DONE", "HOME_DONE"); d.refresh();
+            assertNull(d.card(1).activeCapId()); assertNull(d.card(2).activeCapId());
+            assertTrue(c.confirmations.isEmpty()); assertTrue(c.sent.isEmpty());
+        }
+    }
+
+    @Test void resetFencesOldPollAndRetiresOrphanedCommandsOnlyAfterDoneAndReadback() {
+        Cloud c = new Cloud(); c.available(1); c.available(2); c.timeout = true;
+        OrderDetail bill = eligible();
+        UUID secondCap = UUID.randomUUID();
+        c.assign(2, UUID.randomUUID(), secondCap, true);
+        try (DockCoordinator d = coordinator(c)) {
+            d.refresh(); d.allocate(bill); d.stopCard(2); c.receipts.clear();
+            assertTrue(d.canRetryBill(bill.order().id())); assertTrue(d.canRetryCard(2));
+            var stale = new CompletableFuture<JsonNode>(); c.nextState = stale;
+            var oldRows = c.rows.deepCopy(); d.refresh();
+            var ack = new CompletableFuture<JsonNode>(); c.nextReset = ack;
+            d.resetCards(null, secondCap);
+            assertFalse(d.canStop(1)); assertFalse(d.canTestCall(1)); assertFalse(d.canConfirm(2));
+            d.allocate(bill); d.retryCard(2); d.confirmCard(2, secondCap); d.resetCards(null, secondCap);
+            assertEquals(2, c.sent.size()); assertTrue(c.confirmations.isEmpty()); assertEquals(1, c.resets.size());
+            assertEquals(secondCap, d.card(2).activeCapId());
+            UUID home = c.resets.getFirst().commandId();
+            ack.complete(c.homeResponse(home, "OK"));
+            assertFalse(d.resetBlockReason().isEmpty()); assertEquals(secondCap, d.card(2).activeCapId());
+            c.result(home, "SENT", null); d.refresh();
+            assertEquals(secondCap, d.card(2).activeCapId()); assertFalse(d.canAllocate(bill));
+            var after = new CompletableFuture<JsonNode>(); c.nextState = after;
+            c.result(home, "DONE", "HOME_DONE"); d.refresh();
+            assertFalse(d.snapshotOnline()); assertEquals(secondCap, d.card(2).activeCapId());
+            assertFalse(d.resetFeedback().contains("đã được gỡ"));
+            after.complete(oldRows); stale.complete(oldRows); // Even a post-DONE GET must prove both links cleared.
+            assertFalse(d.resetFeedback().contains("đã được gỡ")); assertFalse(d.canAllocate(bill));
+            d.refresh(); assertTrue(d.resetFeedback().contains("đã được gỡ"));
+            assertNull(d.card(2).activeCapId()); assertTrue(d.canAllocate(bill));
+            assertFalse(d.unresolved()); assertFalse(d.canRetryBill(bill.order().id())); assertFalse(d.canRetryCard(2));
+            d.retryBill(bill.order().id()); d.retryCard(2); d.refresh(); assertEquals(2, c.sent.size());
+            assertFalse(d.billActionMessage(bill.order().id()).contains("đã trả thẻ"));
+            d.allocate(bill); assertEquals(3, c.sent.size()); assertNotEquals(c.sent.getFirst().commandId(), c.sent.getLast().commandId());
+        }
+    }
+
+    @Test void resetTimeoutPreservesLinksAndManualRetryKeepsCommandIdentity() {
+        Cloud c = new Cloud(); c.available(1); c.available(2); c.timeout = true;
+        OrderDetail bill = eligible();
+        try (DockCoordinator d = coordinator(c)) {
+            UUID cap = UUID.randomUUID();
+            c.assign(2, UUID.randomUUID(), cap, true);
+            d.refresh(); d.allocate(bill); c.receipts.clear();
+            var failure = new CompletableFuture<JsonNode>(); c.nextReset = failure;
+            d.resetCards(null, cap);
+            assertTrue(c.resets.getFirst().commandId().toString()
+                    .matches("444f434b-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"));
+            failure.completeExceptionally(new RuntimeException("private-server-details"));
+            assertTrue(d.resetFeedback().contains("Chưa xác nhận")); assertFalse(d.resetFeedback().contains("private"));
+            assertFalse(d.canAllocate(bill)); assertFalse(d.canRetryBill(bill.order().id()));
+            d.allocate(bill); d.retryCard(1); assertEquals(1, c.sent.size());
+            assertEquals(cap, d.card(2).activeCapId());
+            assertTrue(d.resetBlockReason().isEmpty()); d.resetCards(null, cap);
+            assertEquals(List.of(c.resets.getFirst(), c.resets.getFirst()), c.resets);
+            assertEquals(cap, d.card(2).activeCapId()); assertFalse(d.canAllocate(bill));
+            c.result(c.resets.getFirst().commandId(), "DONE", "HOME_DONE"); d.refresh();
+            assertTrue(d.canAllocate(bill)); assertFalse(d.unresolved());
+        }
+    }
+
+    @Test void observingHomeFailureDoesNotReleaseLinksOrClaimResetSucceeded() {
+        for (String terminal : List.of("FAILED", "UNKNOWN", "EXPIRED")) {
+            Cloud c = new Cloud(); c.available(1); c.available(2);
+            UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+            c.assign(1, UUID.randomUUID(), first, true);
+            c.assign(2, UUID.randomUUID(), second, true);
+            try (DockCoordinator d = coordinator(c)) {
+                d.refresh(); d.resetCards(first, second);
+                c.result(c.resets.getFirst().commandId(), terminal,
+                        "UNKNOWN".equals(terminal) ? "DOCK_HOME_UNCONFIRMED" : null);
+                d.refresh();
+                assertEquals(first, d.card(1).activeCapId());
+                assertEquals(second, d.card(2).activeCapId());
+                assertTrue(d.card(1).needsCheck());
+                assertTrue(d.card(2).needsCheck());
+                assertTrue(d.resetFeedback().contains(terminal));
+                if ("UNKNOWN".equals(terminal)) {
+                    assertTrue(d.resetFeedback().contains("chưa xác nhận servo về vị trí xuất phát"));
+                    assertTrue(d.resetFeedback().contains("Kiểm tra firmware STM32"));
+                    assertTrue(d.resetFeedback().contains("không cần nạp ESP32"));
+                }
+                assertTrue(d.resetBlockReason().isEmpty());
+            }
+        }
+    }
+
+    @Test void homeReadbackDoesNotHideNewCapAssignedAfterDone() {
+        Cloud c = new Cloud(); c.available(1); c.available(2);
+        UUID oldCap = UUID.randomUUID(), newCap = UUID.randomUUID();
+        c.assign(1, UUID.randomUUID(), oldCap, false);
+        try (DockCoordinator d = coordinator(c)) {
+            d.refresh(); d.resetCards(oldCap, null);
+            c.result(c.resets.getFirst().commandId(), "DONE", "HOME_DONE");
+            c.assign(1, UUID.randomUUID(), newCap, false);
+            d.refresh();
+            assertEquals(newCap, d.card(1).activeCapId());
+            assertTrue(d.resetFeedback().contains("CAP mới"));
+            assertTrue(d.canTestCall(2));
+        }
+    }
+
+    @Test void inFlightSubmitExcludesResetAndLateResetAckCannotEnterAnotherSameEmailLogin() {
+        Cloud c = new Cloud(); c.available(1); c.available(2);
+        try (DockCoordinator d = coordinator(c)) {
+            d.refresh(); var submit = new CompletableFuture<JsonNode>(); c.nextSubmit = submit;
+            d.testCall(1); d.resetCards(null, null); assertTrue(c.resets.isEmpty());
+            submit.completeExceptionally(new RuntimeException());
+            var ack = new CompletableFuture<JsonNode>(); c.nextReset = ack;
+            d.resetCards(null, null);
+            c.sessionGeneration++;
+            ack.complete(c.homeResponse(c.resets.getFirst().commandId(), "OK"));
+            assertFalse(d.resetFeedback().contains("đã được gỡ")); assertFalse(d.resetBlockReason().isEmpty());
+            d.resetCards(null, null); assertEquals(1, c.resets.size());
+        }
+    }
+
     @Test void manualCallAndStopReachEachIdWithoutSnapshotOrSecondCard() {
         Cloud c = new Cloud();
         try (DockCoordinator d = coordinator(c)) {
@@ -114,10 +310,11 @@ public class DockCoordinatorTest {
             assertEquals(List.of(CALL, CALL, STOP, STOP), c.sent.stream().map(Request::op).toList());
             assertEquals(List.of(1, 2, 1, 2), c.sent.stream().map(Request::cardId).toList());
             assertTrue(c.sent.stream().allMatch(r -> r.billId() == null));
+            assertTrue(c.sent.stream().allMatch(r -> r.commandId().version() == 4));
         }
     }
     @Test void oneAvailableCardCanCapWhileOtherCardIsMissingOrFaulted() {
-        Cloud c = new Cloud(); c.available(1, NOW);
+        Cloud c = new Cloud(); c.available(1);
         c.row(2).put("fault", "RF_TIMEOUT").put("needs_check", true);
         try (DockCoordinator d = coordinator(c)) {
             d.refresh();
@@ -126,12 +323,13 @@ public class DockCoordinatorTest {
             assertTrue(d.canAllocate(bill)); d.allocate(bill);
             assertEquals(1, c.sent.size()); assertEquals(1, c.sent.getFirst().cardId());
             assertEquals(CAP, c.sent.getFirst().op());
+            assertEquals(4, c.sent.getFirst().commandId().version());
             assertEquals(UUID.fromString(bill.order().id()), c.sent.getFirst().billId());
         }
     }
     @Test void callStopAreNotGatedByRfPresenceCalibrationFreshnessOrReadFailure() {
         Cloud c = new Cloud();
-        c.row(1).put("present", "ABSENT").put("rf_online", false).put("last_seen_at", NOW.minusSeconds(60).toString());
+        c.row(1).put("present", "ABSENT").put("rf_online", false).put("age_us", 60_000_000L);
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); d.testCall(1); d.stopCard(1);
             c.offline = true; d.refresh(); d.testCall(2); d.stopCard(2);
@@ -140,22 +338,22 @@ public class DockCoordinatorTest {
         }
     }
     @Test void capRequiresPaidReceivedNotEndedAndTargetPhysicalGuards() {
-        Cloud c = new Cloud(); c.available(1, NOW);
+        Cloud c = new Cloud(); c.available(1);
         try (DockCoordinator d = coordinator(c)) {
             d.refresh();
             assertFalse(d.canAllocate(order(UUID.randomUUID(), false, true, false, false)));
             assertFalse(d.canAllocate(order(UUID.randomUUID(), true, false, false, false)));
             assertFalse(d.canAllocate(order(UUID.randomUUID(), true, true, true, true)));
             for (String field : List.of("present", "rf_online", "alarm", "servo_busy", "servo_calibrated",
-                    "last_seen_at", "needs_check", "current_bill_id", "active_cap_command_id")) {
-                c.available(1, NOW);
+                    "age_us", "needs_check", "current_bill_id", "active_cap_command_id")) {
+                c.available(1);
                 c.row(1).put("needs_check", false).putNull("current_bill_id").putNull("active_cap_command_id");
                 switch (field) {
                     case "present" -> c.row(1).put(field, "ABSENT");
                     case "rf_online", "servo_calibrated" -> c.row(1).put(field, false);
                     case "alarm" -> c.row(1).put(field, "UNKNOWN");
                     case "servo_busy", "needs_check" -> c.row(1).put(field, true);
-                    case "last_seen_at" -> c.row(1).put(field, NOW.minusMillis(5001).toString());
+                    case "age_us" -> c.row(1).put(field, 5_000_001L);
                     default -> c.row(1).put(field, UUID.randomUUID().toString());
                 }
                 d.refresh(); OrderDetail bill = eligible();
@@ -167,15 +365,21 @@ public class DockCoordinatorTest {
             assertTrue(c.sent.isEmpty());
         }
     }
-    @Test void freshnessUsesFiveSecondsOfObservationNotSuccessfulPollTime() {
-        Cloud c = new Cloud(); c.available(1, NOW);
+    @Test void exactFiveSecondsIsFreshButOneMoreNanosecondExpiresAndRepeatedStaleReadsCannotReviveIt() {
+        Cloud c = new Cloud(); c.available(1);
+        c.row(1).put("age_us", 4_999_999L);
         Time time = new Time();
         try (DockCoordinator d = new DockCoordinator(c, Runnable::run, () -> {}, time)) {
             d.refresh(); assertTrue(d.canAllocate(eligible()));
-            time.now = NOW.plusSeconds(5); d.refresh(); assertTrue(d.canAllocate(eligible()));
-            time.now = NOW.plusMillis(5001); d.refresh(); assertFalse(d.canAllocate(eligible()));
-            c.row(1).put("last_seen_at", time.now.plusSeconds(1).toString());
-            d.refresh(); assertFalse(d.canAllocate(eligible()));
+            time.nanos += 1_000;
+            assertTrue(d.canAllocate(eligible())); assertEquals("5s · MỚI", d.snapshotAgeForCard(1));
+            time.nanos++;
+            assertFalse(d.canAllocate(eligible())); assertEquals("5s · CŨ", d.snapshotAgeForCard(1));
+            for (long ageUs : List.of(5_000_001L, 6_000_000L, Long.MAX_VALUE)) {
+                c.row(1).put("age_us", ageUs);
+                d.refresh(); assertFalse(d.canAllocate(eligible()));
+                assertTrue(d.snapshotAgeForCard(1).contains("CŨ"));
+            }
         }
     }
     @Test void manualBusinessCallNeedsKitchenDoneAndExactBillMapping() {
@@ -194,7 +398,7 @@ public class DockCoordinatorTest {
         }
     }
     @Test void timeoutRetryKeepsUuidPayloadAndUnknownNeverAutoFallsBack() {
-        Cloud c = new Cloud(); c.available(1, NOW); c.available(2, NOW); c.timeout = true;
+        Cloud c = new Cloud(); c.available(1); c.available(2); c.timeout = true;
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); OrderDetail bill = eligible();
             d.allocate(bill); d.allocate(bill); d.retryBill(bill.order().id());
@@ -231,7 +435,7 @@ public class DockCoordinatorTest {
         }
     }
     @Test void perCardExceptionUsesCapturedCapAndDoesNotRequireSecondCard() {
-        Cloud c = new Cloud(); c.available(1, NOW);
+        Cloud c = new Cloud(); c.available(1);
         UUID cap = UUID.randomUUID(); c.assign(1, UUID.randomUUID(), cap, true);
         c.assign(2, UUID.randomUUID(), UUID.randomUUID(), true);
         try (DockCoordinator d = coordinator(c)) {
@@ -244,7 +448,7 @@ public class DockCoordinatorTest {
         }
     }
     @Test void changedCapBeforeDialogCompletionIsNotSilentlySubstituted() {
-        Cloud c = new Cloud(); c.available(1, NOW);
+        Cloud c = new Cloud(); c.available(1);
         UUID first = UUID.randomUUID(), second = UUID.randomUUID();
         c.assign(1, UUID.randomUUID(), first, true);
         try (DockCoordinator d = coordinator(c)) {
@@ -258,7 +462,7 @@ public class DockCoordinatorTest {
         }
     }
     @Test void confirmationUnblocksOnlyMatchingCapAndPreservesFinalReceipt() {
-        Cloud c = new Cloud(); c.available(1, NOW);
+        Cloud c = new Cloud(); c.available(1);
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); OrderDetail bill = eligible(); d.allocate(bill);
             UUID cap = c.sent.getFirst().commandId();
@@ -266,11 +470,13 @@ public class DockCoordinatorTest {
             d.refresh(); assertFalse(d.canAllocate(bill)); d.confirmCard(1, cap);
             assertEquals("DONE", c.receipts.get(cap).path("status").asText());
             assertTrue(d.receiptForBill(bill.order().id()).contains("DONE"));
+            assertFalse(d.canAllocate(bill)); // A confirmation without a measured age cannot renew the sample.
+            d.refresh();
             assertTrue(d.canAllocate(bill)); assertEquals(1, c.sent.size()); // Confirmation never CAPs.
         }
     }
     @Test void staleReturnCannotUnlockUnknownButMatchingReturnAllowsManualNextCap() {
-        Cloud c = new Cloud(); c.available(1, NOW);
+        Cloud c = new Cloud(); c.available(1);
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); OrderDetail bill = eligible(); d.allocate(bill);
             UUID cap = c.sent.getFirst().commandId(); c.result(cap, "UNKNOWN", "MCU_RESET");
@@ -282,7 +488,7 @@ public class DockCoordinatorTest {
         }
     }
     @Test void definitiveFailureAllowsOnlyAnotherManualCapNotPollingFallback() {
-        Cloud c = new Cloud(); c.available(1, NOW); c.available(2, NOW);
+        Cloud c = new Cloud(); c.available(1); c.available(2);
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); OrderDetail bill = eligible(); d.allocate(bill);
             c.result(c.sent.getFirst().commandId(), "FAILED", "NO_CARD"); d.refresh(); d.refresh();
@@ -291,9 +497,9 @@ public class DockCoordinatorTest {
         }
     }
     @Test void callbacksUseDispatcherAndLateResponsesAfterStopAreIgnored() {
-        Cloud c = new Cloud(); c.available(1, NOW);
+        Cloud c = new Cloud(); c.available(1);
         Deque<Runnable> ui = new ArrayDeque<>();
-        try (DockCoordinator d = new DockCoordinator(c, ui::add, () -> {}, Clock.fixed(NOW, ZoneOffset.UTC))) {
+        try (DockCoordinator d = new DockCoordinator(c, ui::add, () -> {}, () -> 0L)) {
             d.refresh(); assertTrue(d.cards().isEmpty()); ui.remove().run(); assertEquals(2, d.cards().size());
             CompletableFuture<JsonNode> late = new CompletableFuture<>(); c.nextState = late;
             d.refresh(); d.stop(); late.complete(c.rows.deepCopy()); ui.remove().run();
@@ -323,7 +529,7 @@ public class DockCoordinatorTest {
         }
     }
     @Test void missingSecondSnapshotRowDoesNotDisableFirstCard() {
-        Cloud c = new Cloud(); c.available(1, NOW); c.rows.remove(1);
+        Cloud c = new Cloud(); c.available(1); c.rows.remove(1);
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); assertEquals(1, d.cards().size());
             assertTrue(d.canAllocate(eligible())); d.testCall(1); d.stopCard(1);
@@ -341,13 +547,13 @@ public class DockCoordinatorTest {
         }
     }
     @Test void manualConfirmAvailabilityRequiresFreshPresentAlarmOffAndIdleOnlyOnTarget() {
-        Cloud c = new Cloud(); c.available(1, NOW); c.assign(1, UUID.randomUUID(), UUID.randomUUID(), true);
+        Cloud c = new Cloud(); c.available(1); c.assign(1, UUID.randomUUID(), UUID.randomUUID(), true);
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); assertTrue(d.canConfirm(1));
             c.row(1).put("present", "ABSENT"); d.refresh(); assertFalse(d.canConfirm(1));
             c.row(1).put("present", "PRESENT").put("alarm", "UNKNOWN"); d.refresh(); assertFalse(d.canConfirm(1));
             c.row(1).put("alarm", "OFF").put("servo_busy", true); d.refresh(); assertFalse(d.canConfirm(1));
-            c.row(1).put("servo_busy", false).put("last_seen_at", NOW.minusSeconds(6).toString());
+            c.row(1).put("servo_busy", false).put("age_us", 6_000_000L);
             d.refresh(); assertFalse(d.canConfirm(1));
             d.confirmCard(1, UUID.fromString(c.row(1).path("active_cap_command_id").asText()));
             assertTrue(c.confirmations.isEmpty());
@@ -356,14 +562,14 @@ public class DockCoordinatorTest {
     @Test void reconnectRetainsInFlightIdentityWithoutAutomaticResend() {
         Cloud c = new Cloud(); c.nextSubmit = new CompletableFuture<>();
         Deque<Runnable> ui = new java.util.concurrent.ConcurrentLinkedDeque<>();
-        try (DockCoordinator d = new DockCoordinator(c, ui::add, () -> {}, Clock.fixed(NOW, ZoneOffset.UTC))) {
+        try (DockCoordinator d = new DockCoordinator(c, ui::add, () -> {}, () -> 0L)) {
             d.testCall(1); Request original = c.sent.getFirst();
             d.stop(); d.start(); assertEquals(1, c.sent.size());
             d.retryCard(1); assertEquals(2, c.sent.size()); assertEquals(original, c.sent.getLast());
         }
     }
     @Test void matchingReturnCanResolveCapEvenWhenItsReceiptIsStillMissing() {
-        Cloud c = new Cloud(); c.available(1, NOW); c.timeout = true;
+        Cloud c = new Cloud(); c.available(1); c.timeout = true;
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); OrderDetail bill = eligible(); d.allocate(bill);
             UUID cap = c.sent.getFirst().commandId();
@@ -374,7 +580,7 @@ public class DockCoordinatorTest {
         }
     }
     @Test void doneWithoutPickupWaitsNormallyWithoutHumanDeadlineOrBusinessCallGate() {
-        Cloud c = new Cloud(); Time time = new Time(); c.available(1, NOW);
+        Cloud c = new Cloud(); Time time = new Time(); c.available(1);
         OrderDetail bill = order(UUID.randomUUID(), true, true, true, false);
         try (DockCoordinator d = new DockCoordinator(c, Runnable::run, () -> {}, time)) {
             d.refresh(); d.allocate(bill); UUID cap = c.sent.getFirst().commandId();
@@ -384,7 +590,7 @@ public class DockCoordinatorTest {
             assertFalse(d.card(1).pickedUp()); assertFalse(d.card(1).needsCheck());
             assertTrue(d.receiptForCard(1).contains("DONE (chỉ hoàn tất chu kỳ servo)"));
             assertTrue(d.receiptForBill(bill.order().id()).contains("DONE (chỉ hoàn tất chu kỳ servo)"));
-            time.now = NOW.plusSeconds(3600); c.available(1, time.now); d.refresh();
+            time.nanos += 3_600_000_000_000L; c.available(1); d.refresh();
             assertEquals("Chờ lấy thẻ", d.pickupStateForCard(1));
             assertTrue(d.canCall(bill)); d.call(bill);
             assertEquals(CALL, c.sent.getLast().op());
@@ -421,7 +627,7 @@ public class DockCoordinatorTest {
         }
     }
     @Test void replacingMappingDoesNotCarryPickupAndExceptionalConfirmationClearsProof() {
-        Cloud c = new Cloud(); c.available(1, NOW); UUID old = UUID.randomUUID(), next = UUID.randomUUID();
+        Cloud c = new Cloud(); c.available(1); UUID old = UUID.randomUUID(), next = UUID.randomUUID();
         c.assign(1, UUID.randomUUID(), old, false); c.result(old, "DONE", null);
         c.row(1).put("picked_up_cap_id", old.toString());
         try (DockCoordinator d = coordinator(c)) {
@@ -439,7 +645,7 @@ public class DockCoordinatorTest {
 
     @Test void presentWithMatchingPickupWaitsForCloudReturnAndServoCompletionWithoutFreeingMapping() {
         for (String status : List.of("SENT", "DONE", "UNKNOWN")) {
-            Cloud c = new Cloud(); c.available(1, NOW);
+            Cloud c = new Cloud(); c.available(1);
             UUID cap = UUID.randomUUID(), bill = UUID.randomUUID();
             c.assign(1, bill, cap, "UNKNOWN".equals(status));
             c.result(cap, status, null);
@@ -447,7 +653,7 @@ public class DockCoordinatorTest {
             try (DockCoordinator d = coordinator(c)) {
                 d.refresh();
                 assertTrue(d.card(1).pickedUp(), status);
-                assertFalse(d.card(1).available(NOW), status);
+                assertFalse(d.card(1).available(0L), status);
                 assertTrue(d.pickupStateForCard(1).startsWith("Đã đặt vào khe · chờ xác nhận trả"), status);
                 assertFalse(d.pickupStateForCard(1).contains("Đã lấy"), status);
                 assertEquals(bill.toString(), d.card(1).billId());
@@ -465,7 +671,7 @@ public class DockCoordinatorTest {
     }
 
     @Test void authoritativeReturnReleasesCardForNewBillAndLateOldReceiptsCannotReblockIt() {
-        Cloud c = new Cloud(); c.available(1, NOW);
+        Cloud c = new Cloud(); c.available(1);
         OrderDetail oldBill = eligible(), newBill = eligible();
         CompletableFuture<JsonNode> lateSubmit = new CompletableFuture<>();
         c.nextSubmit = lateSubmit;
@@ -484,7 +690,7 @@ public class DockCoordinatorTest {
             assertNull(oldBill.order().completedAt()); assertNull(oldBill.progress().endedAt());
             assertNull(d.cardFor(oldBill.order().id()));
             assertEquals(oldCap, d.card(1).lastReturnCapId());
-            assertTrue(d.card(1).available(NOW)); assertFalse(d.unresolved());
+            assertTrue(d.card(1).available(0L)); assertFalse(d.unresolved());
             assertFalse(d.canRetryCard(1)); assertFalse(d.canRetryBill(oldBill.order().id()));
             assertTrue(d.billActionMessage(oldBill.order().id()).contains("đã trả thẻ"));
             assertEquals(1, d.allocationPreview(newBill).cardId());
@@ -513,7 +719,7 @@ public class DockCoordinatorTest {
         }
     }
     @Test void previewIsReadOnlyAndDispatchUsesTheExactRoundRobinSuggestion() {
-        Cloud c = new Cloud(); c.available(1, NOW); c.available(2, NOW);
+        Cloud c = new Cloud(); c.available(1); c.available(2);
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); OrderDetail first = eligible(), second = eligible();
             for (int i = 0; i < 5; i++) {
@@ -541,7 +747,7 @@ public class DockCoordinatorTest {
     }
 
     @Test void blockedPreviewExplainsBusinessAndEveryTargetFaultButMissingCardTwoDoesNotBlockOne() {
-        Cloud c = new Cloud(); c.available(1, NOW.minusSeconds(6)); c.rows.remove(1);
+        Cloud c = new Cloud(); c.available(1); c.row(1).put("age_us", 6_000_000L); c.rows.remove(1);
         c.row(1).put("present", "ABSENT").put("servo_busy", true).put("servo_calibrated", false)
                 .put("rf_online", false).put("alarm", "ON");
         c.assign(1, UUID.randomUUID(), UUID.randomUUID(), true);
@@ -563,7 +769,7 @@ public class DockCoordinatorTest {
                     .message().contains("kết thúc"));
             assertEquals(0, d.allocationPreview(null).cardId());
             d.allocate(bill); assertTrue(c.sent.isEmpty());
-            c.available(1, NOW);
+            c.available(1);
             c.row(1).putNull("current_bill_id").putNull("active_cap_command_id").put("needs_check", false);
             d.refresh();
             assertTrue(d.cardAllocationIssues(1).isEmpty());
@@ -572,33 +778,46 @@ public class DockCoordinatorTest {
         }
     }
 
-    @Test void delayedSnapshotsAndFutureNanosecondsNeverGetAFreshOrMisleadingZeroAge() {
-        Cloud c = new Cloud(); c.available(1, NOW); c.rows.remove(1);
+    @Test void slowResponseCountsRequestTimeAndBothPreviewAndClickUseTheAgedSample() {
+        Cloud c = new Cloud(); c.available(1); c.rows.remove(1);
+        c.row(1).put("age_us", 4_000_000L);
         Time time = new Time(); CompletableFuture<JsonNode> delayed = new CompletableFuture<>();
         c.nextState = delayed;
         try (DockCoordinator d = new DockCoordinator(c, Runnable::run, () -> {}, time)) {
             OrderDetail bill = eligible(); d.refresh();
-            time.now = NOW.plusMillis(5001); delayed.complete(c.rows.deepCopy());
+            time.nanos += 1_000_000_001L; delayed.complete(c.rows.deepCopy());
             assertFalse(d.canAllocate(bill)); assertEquals(0, d.allocationPreview(bill).cardId());
             assertTrue(d.snapshotAgeForCard(1).contains("CŨ"));
             assertTrue(d.cardAllocationIssues(1).stream().anyMatch(s -> s.contains("cũ")));
-            time.now = NOW.plusSeconds(5);
-            assertTrue(d.canAllocate(bill)); assertTrue(d.snapshotAgeForCard(1).contains("MỚI"));
-            time.now = NOW.minusNanos(1);
-            assertFalse(d.canAllocate(bill)); assertEquals(0, d.allocationPreview(bill).cardId());
-            assertTrue(d.snapshotAgeForCard(1).contains("tương lai"));
-            assertTrue(d.snapshotAgeForCard(1).contains("Windows"));
-            assertFalse(d.snapshotAgeForCard(1).contains("0s"));
-            assertTrue(d.cardAllocationIssues(1).stream().anyMatch(s -> s.contains("Windows")));
-            d.allocate(bill); assertTrue(c.sent.isEmpty());
-            time.now = NOW; assertEquals(1, d.allocationPreview(bill).cardId());
-            time.now = NOW.plusSeconds(6);
+            c.row(1).put("age_us", 0L); d.refresh(); assertEquals(1, d.allocationPreview(bill).cardId());
+            time.nanos += 5_000_000_001L;
             d.allocate(bill); assertTrue(c.sent.isEmpty()); // Re-evaluate at click, not at preview.
         }
     }
 
+    @Test void missingOrFutureServerAgeBlocksAllocationAndConfirmationUntilValidPoll() {
+        Cloud c = new Cloud(); c.available(1); c.available(2);
+        c.row(2).put("needs_check", true);
+        Time time = new Time();
+        try (DockCoordinator d = new DockCoordinator(c, Runnable::run, () -> {}, time)) {
+            OrderDetail bill = eligible();
+            for (int id : List.of(1, 2)) c.row(id).putNull("age_us");
+            d.refresh(); assertFalse(d.canAllocate(bill)); assertFalse(d.canConfirm(2));
+            assertTrue(d.snapshotAgeForCard(1).contains("Chưa có"));
+            for (int id : List.of(1, 2)) c.row(id).put("age_us", -1L);
+            d.refresh(); time.nanos += 1_000_000L;
+            assertTrue(d.snapshotAgeForCard(1).contains("tương lai"));
+            d.allocate(bill); d.confirmCard(2, null);
+            assertTrue(c.sent.isEmpty()); assertTrue(c.confirmations.isEmpty());
+            for (int id : List.of(1, 2)) {
+                c.row(id).put("age_us", 910_482L).put("last_seen_at", "2099-01-01T00:00:00Z");
+            }
+            d.refresh(); assertTrue(d.canAllocate(bill)); assertTrue(d.canConfirm(2));
+        }
+    }
+
     @Test void asynchronousFailureStaysOnItsBillAcrossPollingAndRetryKeepsIdentity() {
-        Cloud c = new Cloud(); c.available(1, NOW); c.available(2, NOW);
+        Cloud c = new Cloud(); c.available(1); c.available(2);
         CompletableFuture<JsonNode> response = new CompletableFuture<>(); c.nextSubmit = response;
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); OrderDetail bill = eligible(), other = eligible();
@@ -635,7 +854,7 @@ public class DockCoordinatorTest {
 
     @Test void terminalAndReconciledCommandsNeverOfferAnInertRetry() {
         for (String status : List.of("DONE", "UNKNOWN", "FAILED", "EXPIRED")) {
-            Cloud c = new Cloud(); c.available(1, NOW);
+            Cloud c = new Cloud(); c.available(1);
             try (DockCoordinator d = coordinator(c)) {
                 d.refresh(); OrderDetail bill = eligible(); d.allocate(bill);
                 c.result(c.sent.getFirst().commandId(), status, null); d.refresh();
@@ -647,7 +866,7 @@ public class DockCoordinatorTest {
                 if ("UNKNOWN".equals(status)) assertTrue(feedback.contains("không xem là thành công"));
             }
         }
-        Cloud c = new Cloud(); c.available(1, NOW); c.timeout = true;
+        Cloud c = new Cloud(); c.available(1); c.timeout = true;
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); OrderDetail bill = eligible(); d.allocate(bill);
             c.receipts.clear();
@@ -679,7 +898,7 @@ public class DockCoordinatorTest {
     }
 
     @Test void businessCallReasonMatchesEligibilityAndLatestFailureSurvivesCapReceiptPolling() {
-        Cloud c = new Cloud(); c.available(1, NOW);
+        Cloud c = new Cloud(); c.available(1);
         UUID id = UUID.randomUUID(); OrderDetail cooking = order(id, true, true, false, false);
         OrderDetail done = order(id, true, true, true, false);
         try (DockCoordinator d = coordinator(c)) {
@@ -701,7 +920,7 @@ public class DockCoordinatorTest {
     }
 
     @Test void finalReceiptWinsOverALateSubmitFailure() {
-        Cloud c = new Cloud(); c.available(1, NOW);
+        Cloud c = new Cloud(); c.available(1);
         CompletableFuture<JsonNode> response = new CompletableFuture<>(); c.nextSubmit = response;
         try (DockCoordinator d = coordinator(c)) {
             d.refresh(); OrderDetail bill = eligible(); d.allocate(bill);

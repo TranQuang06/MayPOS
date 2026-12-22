@@ -58,15 +58,22 @@ static void initialize(Rig *r,bool calibrated,bool missing2) {
     /* Isolated native fixture only: production calibration header is untouched. */
     DockServoConfig c[2]={{calibrated,1100,1700,50,40,30},{calibrated,1200,1800,50,40,30}};
     DockIo io={send_frame,radio_start,radio_poll,servo,led,buzzer,r};
-    dock_init(&r->dock,&io,c,0);advance(r,29);assert(r->stats==0&&!r->pulses[0]&&!r->pulses[1]);
+    dock_init(&r->dock,&io,c,0);advance(r,29);assert(r->stats==0);
+    assert(r->pwm[0]==(calibrated?1100:0)&&!r->pwm[1]);
     advance(r,321);assert(r->stats&&r->dock.cards[0].link==L_UP&&r->leds[0]&&r->leds[1]);
     if(!missing2)assert(r->dock.cards[1].link==L_UP);
+    assert(r->pulses[0]==(unsigned)calibrated&&r->pulses[1]==(unsigned)calibrated);
+    assert(!r->pwm[0]&&!r->pwm[1]);
+    r->pulses[0]=r->pulses[1]=0; /* Subsequent assertions count post-boot pulses. */
 }
 static void id_for(uint64_t order,char id[33]) {snprintf(id,33,"%032llx",(unsigned long long)order);}
 static void feed(Rig *r,const uint8_t *p,unsigned n) {for(unsigned i=0;i<n;i++)dock_parse(&r->parser,&r->dock,p[i],r->now);}
 static void body(Rig *r,const char *text) {uint8_t frame[256];unsigned n=dock_frame(text,frame);assert(n);feed(r,frame,n);}
 static void command_at(Rig *r,uint64_t order,unsigned card,const char *op,char id[33]) {
     char text[128];id_for(order,id);
+    if(!strcmp(op,"HOME")) {
+        memcpy(id,"444f434b",8);id[12]='8';id[16]='8';op="STOP";
+    }
     snprintf(text,sizeof text,"CMD|%s|%llu|%u|%s",id,(unsigned long long)order,card,op);body(r,text);
 }
 static void command(Rig *r,unsigned card,const char *op,char id[33]) {command_at(r,++r->order,card,op,id);}
@@ -259,7 +266,9 @@ static void test_seq32_resync_reset_and_no_replay(void) {
     initialize(&r,true,false);issue(&r,id);unsigned pulses=r.pulses[0];
     DockIo io=r.dock.io;DockServoConfig config[2];memcpy(config,r.dock.calibration,sizeof config);
     dock_init(&r.dock,&io,config,r.now);memset(&r.parser,0,sizeof r.parser);advance(&r,40);
-    assert(!r.dock.cards[0].cap[0]&&!r.dock.cards[0].returned[0]&&r.pulses[0]==pulses&&!r.pwm[0]);
+    assert(!r.dock.cards[0].cap[0]&&!r.dock.cards[0].returned[0]);
+    assert(r.pulses[0]==pulses+1&&r.pwm[0]==config[0].rest_us);
+    advance(&r,110);assert(!r.pwm[0]&&!r.pwm[1]);
 }
 static void test_uart_strict_resync_and_conflict(void) {
     Rig r;char id[33],text[160];initialize(&r,false,false);assert(dock_crc((const uint8_t *)"123456789",9)==0x29b1);
@@ -293,11 +302,62 @@ static void test_pending_result_backpressure_and_wrap(void) {
     for(unsigned i=0;i<2;i++){r.dock.cards[i].polled=r.now;r.dock.cards[i].rf_seen=r.now;}
     issue(&r,id);expect(&r,id,RES_DONE,WHY_NONE);
 }
+static void test_home_servos_and_clear_only_after_both(void) {
+    Rig r;char id[33],cap[33],other[33];initialize(&r,true,false);
+    command(&r,2,"CAP",cap);advance(&r,121);
+    command(&r,1,"HOME",id);advance(&r,1);
+    assert(r.pwm[0]==1100&&!r.pwm[1]&&!receipt(&r,id)->final);
+    assert(!strcmp(r.dock.cards[1].cap,cap));
+    command_at(&r,2,1,"HOME",other);assert(strstr(r.ack,"DUPLICATE"));
+    command(&r,2,"CALL",other);expect(&r,other,RES_FAILED,WHY_BUSY);
+    command(&r,1,"STOP",other);advance(&r,10);expect(&r,other,RES_DONE,WHY_NONE);
+    advance(&r,60);assert(!r.pwm[0]&&r.pwm[1]==1200&&!receipt(&r,id)->final);
+    advance(&r,70);expect(&r,id,RES_DONE,WHY_HOME_DONE);
+    assert(!r.pwm[0]&&!r.pwm[1]&&!r.dock.cards[1].cap[0]&&!receipt(&r,cap)->pinned);
+    command_at(&r,2,1,"HOME",other);expect(&r,id,RES_DONE,WHY_HOME_DONE);
+    advance(&r,150);assert(r.pulses[0]==1&&r.pulses[1]==3);
+
+    initialize(&r,false,false);command(&r,1,"HOME",id);
+    expect(&r,id,RES_FAILED,WHY_NOT_CALIBRATED);
+    initialize(&r,true,false);r.present[1]=false;advance(&r,1);command(&r,1,"HOME",id);
+    expect(&r,id,RES_FAILED,WHY_NO_CARD);assert(!r.pulses[0]&&!r.pulses[1]);
+    r.present[1]=true;advance(&r,40);command(&r,2,"CAP",cap);advance(&r,121);
+    command(&r,1,"HOME",id);advance(&r,1);r.present[1]=false;advance(&r,90);
+    expect(&r,id,RES_UNKNOWN,WHY_NO_CARD);
+    assert(!r.pwm[0]&&!r.pwm[1]&&r.pulses[1]==2&&!strcmp(r.dock.cards[1].cap,cap));
+}
+static void test_home_envelope_is_not_an_ordinary_stop(void) {
+    Rig r;char id[33];initialize(&r,true,false);
+    unsigned requests=r.rf_count;
+    body(&r,"CMD|444f434b000080008000000000000001|1|2|STOP");
+    assert(strstr(r.result,"FAILED|BAD_FRAME")&&r.rf_count==requests);
+    body(&r,"CMD|444f434b000080008000000000000001|1|1|CAP");
+    assert(strstr(r.result,"FAILED|BAD_FRAME")&&!r.pulses[0]&&!r.pulses[1]);
+    body(&r,"CMD|444f434b000080008000000000000001|1|1|HOME");
+    assert(strstr(r.result,"FAILED|BAD_FRAME")&&!r.pulses[0]&&!r.pulses[1]);
+    body(&r,"CMD|444f434b000040008000000000000001|1|1|STOP");advance(&r,10);
+    expect(&r,"444f434b000040008000000000000001",RES_DONE,WHY_NONE);
+    command_at(&r,2,1,"STOP",id);advance(&r,10);expect(&r,id,RES_DONE,WHY_NONE);
+    assert(!r.pulses[0]&&!r.pulses[1]);
+}
+static void test_boot_home_empty_slots_with_one_uncalibrated(void) {
+    Rig r;initialize(&r,true,false);
+    r.present[0]=r.present[1]=false;
+    DockIo io=r.dock.io;DockServoConfig config[2];memcpy(config,r.dock.calibration,sizeof config);
+    config[1].calibrated=false;
+    unsigned results=r.results;dock_init(&r.dock,&io,config,r.now);
+    advance(&r,1);assert(r.pwm[0]==1100&&!r.pwm[1]);
+    advance(&r,140);assert(!r.pwm[0]&&!r.pwm[1]&&r.pulses[0]==1&&!r.pulses[1]);
+    assert(r.dock.cards[0].present==P_ABSENT&&r.dock.cards[1].present==P_ABSENT&&r.results==results);
+}
 int main(void) {
     test_independent_auto_and_local();test_cap_cycle_return_and_pin();test_cap_truth_and_busy();
     test_stop_retry_and_order();test_seq32_resync_reset_and_no_replay();test_uart_strict_resync_and_conflict();
     test_pending_result_backpressure_and_wrap();test_waiting_pickup_and_return();test_return_during_cycle();
     test_insertion_without_cap_and_boot();test_insertion_link_loss_and_supersede();
-    puts("PASS ASCII2/RF4 ID1/ID2: finite CAP DONE once while present >30s, pickup/return/debounce, return during cycle, insertion/boot STOP without CAP, delayed-link STOP/supersede, independent/local, dedup/pin/order, seq32/reset, strict UART, backpressure/wrap");
+    test_home_servos_and_clear_only_after_both();
+    test_home_envelope_is_not_an_ordinary_stop();
+    test_boot_home_empty_slots_with_one_uncalibrated();
+    puts("PASS ASCII2/RF4 ID1/ID2: startup/manual HOME, calibrated rest, guards/dedup; CAP, pickup/return, insertion STOP, RF retry/order/reset, strict UART and tick wrap");
     return 0;
 }

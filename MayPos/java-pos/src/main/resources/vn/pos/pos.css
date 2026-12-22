@@ -104,14 +104,13 @@
 .nav-button:pressed { -fx-background-color: #2B655B; }
 .nav-active, .nav-active:hover, .nav-active:pressed { -fx-background-color: #E4F4EE; -fx-text-fill: #123E3A; }
 .nav-button:focused, .nav-secondary:focused { -fx-border-color: #A8E2D4; -fx-border-width: 2; -fx-border-insets: -1; }
-.nav-icon { -fx-font-size: 18px; -fx-text-fill: #E1EEE9; }
 .nav-caption { -fx-text-fill: #E1EEE9; -fx-font-size: 14px; }
-.nav-active .nav-icon, .nav-active .nav-caption { -fx-text-fill: #123E3A; }
 .nav-secondary { -fx-text-fill: #E1EEE9; -fx-background-color: transparent; -fx-font-size: 13px; -fx-alignment: center-left; -fx-padding: 10 12; }
 .nav-secondary:hover { -fx-background-color: #21524B; }
-.nav-account, .live-status { -fx-text-fill: #D1E9E2; -fx-font-size: 13px; -fx-padding: 8 12; }
-.live-status { -fx-border-color: #3D6860 transparent transparent transparent; -fx-border-width: 1 0 0 0; }
-.login-form .live-status { -fx-text-fill: #566873; -fx-border-color: #D1DDE2 transparent transparent transparent; }
+.nav-account { -fx-text-fill: #D1E9E2; -fx-font-size: 13px; -fx-padding: 8 12; }
+.navigation .system-icon { -fx-background-color: transparent; -fx-min-width: 24; -fx-pref-width: 24; -fx-min-height: 24; }
+.navigation .system-glyph { -fx-stroke: #E1EEE9; }
+.navigation .nav-active .system-glyph { -fx-stroke: #123E3A; }
 
 .content-scroll, .content-scroll > .viewport,
 .text-area .scroll-pane, .text-area .scroll-pane > .viewport {
@@ -126,6 +125,43 @@
 .scroll-bar .thumb:hover { -fx-background-color: #617C85; }
 .scroll-bar .increment-button, .scroll-bar .decrement-button { -fx-background-color: transparent; }
 .scroll-pane > .corner { -fx-background-color: transparent; }
+
+/* Connection console: card, icon and badge share one status palette. */
+.system-page { -fx-padding: 2 8 20 2; }
+.system-caption { -fx-text-fill: #425761; -fx-font-size: 13px; }
+.system-card {
+    -fx-background-color: #EBF0F4;
+    -fx-border-color: #A4B6C4;
+    -fx-border-width: 1 1 1 4;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
+    -fx-padding: 14;
+}
+.system-card:ok { -fx-background-color: #DFF2E6; -fx-border-color: #77AC90; }
+.system-card:notice { -fx-background-color: #FFF0CB; -fx-border-color: #C69645; }
+.system-card:down { -fx-background-color: #FBE1E5; -fx-border-color: #C78190; }
+.system-card-title { -fx-font-size: 16px; -fx-font-weight: bold; -fx-text-fill: #123E3A; }
+.system-icon { -fx-background-color: #E4F4EE; -fx-background-radius: 6; -fx-min-width: 34; -fx-min-height: 34; }
+.system-glyph { -fx-fill: transparent; -fx-stroke: #126451; -fx-stroke-width: 1.6; -fx-stroke-line-cap: round; -fx-stroke-line-join: round; }
+.system-card .system-icon { -fx-background-color: #D6E1E9; }
+.system-card .system-glyph { -fx-stroke: #334C5B; }
+.system-badge {
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-padding: 5 9;
+    -fx-background-radius: 5;
+    -fx-background-color: #D6E1E9;
+    -fx-text-fill: #334C5B;
+}
+.system-card:ok .system-icon, .system-card:ok .system-badge { -fx-background-color: #C6E8D4; }
+.system-card:notice .system-icon, .system-card:notice .system-badge { -fx-background-color: #F8DFA0; }
+.system-card:down .system-icon, .system-card:down .system-badge { -fx-background-color: #F5C8D0; }
+.system-card:ok .system-glyph { -fx-stroke: #145439; }
+.system-card:notice .system-glyph { -fx-stroke: #704505; }
+.system-card:down .system-glyph { -fx-stroke: #882235; }
+.system-card:ok .system-badge { -fx-text-fill: #145439; }
+.system-card:notice .system-badge { -fx-text-fill: #704505; }
+.system-card:down .system-badge { -fx-text-fill: #882235; }
 
 /* Shared counter layout; card columns use the available window width. */
 .catalog-header { -fx-padding: 0 0 4; }
@@ -196,7 +232,7 @@
 .history-row { -fx-background-color: #FFFFFF; -fx-padding: 16; -fx-border-color: #E0E7EB; -fx-border-width: 0 0 1 0; }
 
 /* Card allocation belongs to each bill; hardware diagnostics stay behind disclosure. */
-.dock-slot { -fx-background-color: #FFFFFF; -fx-padding: 10 12; -fx-border-color: #D1DDE2; -fx-border-radius: 6; -fx-background-radius: 6; }
+.system-card.dock-slot { -fx-padding: 10 12; }
 .dock-slot-status { -fx-font-size: 14px; -fx-font-weight: bold; }
 .dock-ready { -fx-text-fill: #166046; }
 .dock-blocked { -fx-text-fill: #9A5B08; }

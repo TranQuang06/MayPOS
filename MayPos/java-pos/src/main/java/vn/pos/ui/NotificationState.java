@@ -3,7 +3,6 @@ package vn.pos.ui;
 import vn.pos.core.Domain.OrderDetail;
 import vn.pos.dock.DockCard;
 
-import java.time.Instant;
 import java.util.*;
 import java.util.function.Consumer;
 
@@ -130,7 +129,7 @@ final class NotificationState {
                 "Có " + unseen + " đơn đang phục vụ cần theo dõi" + (ordersLoaded ? " sau kết nối lại." : " khi mở ca."), null, false, false);
         ordersLoaded = true; summarizeOrders = false;
     }
-    void dock(List<DockCard> cards, boolean online, Instant now) {
+    void dock(List<DockCard> cards, boolean online, long nowNanos) {
         Set<Integer> observed = new HashSet<>();
         for (DockCard card : cards) {
             observed.add(card.cardId());
@@ -147,7 +146,7 @@ final class NotificationState {
                 }
             }
             boolean serving = card.billId() != null || card.activeCapId() != null;
-            condition("dock-health:" + card.cardId(), serving && (!online || !card.fresh(now)
+            condition("dock-health:" + card.cardId(), serving && (!online || !card.fresh(nowNanos)
                     || !Boolean.TRUE.equals(card.rfOnline()) || card.fault() != null),
                     "Thẻ " + card.cardId() + " đang phục vụ: dữ liệu cũ hoặc mất RF/thiết bị. Kiểm tra trước thao tác.", card.billId());
             condition("dock-check:" + card.cardId(), card.needsCheck(),

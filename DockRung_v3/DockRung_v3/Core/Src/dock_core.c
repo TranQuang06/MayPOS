@@ -5,7 +5,7 @@ static bool due(uint32_t now,uint32_t at,uint32_t delay) {return (uint32_t)(now-
 const char *dock_reason(uint8_t reason) {
     static const char *const names[]={"NONE","NO_CARD","BUSY","NOT_CALIBRATED",
         "RF_TIMEOUT","RF_STALE","RF_FAULT","BUTTON_HELD",
-        "UART_TIMEOUT","EXPIRED","BAD_FRAME","SUPERSEDED","MCU_RESET","RF_FAULT"};
+        "UART_TIMEOUT","EXPIRED","BAD_FRAME","SUPERSEDED","MCU_RESET","RF_FAULT","HOME_DONE"};
     return reason<sizeof names/sizeof names[0]?names[reason]:"BAD_FRAME";
 }
 /* No printf family: newlib-nano pulls allocator-backed stdio into snprintf.
@@ -73,6 +73,9 @@ void dock_init(Dock *d,const DockIo *io,const DockServoConfig *config,uint32_t n
         c->polled=now-1000;c->sensor.changed=c->button.changed=now;
         d->io.servo(d->io.context,(uint8_t)(i+1),0);d->io.led(d->io.context,(uint8_t)(i+1),false);
     }
+    d->home_receipt=DOCK_NONE;
+    for(unsigned i=0;i<2;i++)
+        if(servo_valid(&d->calibration[i]))d->home_mask|=(uint8_t)(1u<<i);
 }
 static uint8_t receipt_new(Dock *d) {
     for(unsigned j=0;j<DOCK_RECEIPTS;j++) {
@@ -94,8 +97,19 @@ static void request_stop(Dock *d,unsigned i) {
     DockCard *c=&d->cards[i];cancel_call(d,i);
     if(c->work!=W_STOP&&c->work!=W_STOP_STATUS)c->work=W_STOP_STATUS;
 }
+static uint8_t home_check(const Dock *d) {
+    for(unsigned i=0;i<2;i++) {
+        const DockCard *c=&d->cards[i];
+        if(c->present!=P_PRESENT||!c->sensor.raw||!c->sensor.stable)return WHY_NO_CARD;
+        if(c->link!=L_UP||due(d->now,c->rf_seen,3001))return WHY_RF_STALE;
+        if(c->alarm!=A_STOPPED||c->fault==WHY_RF_FAULT)return WHY_RF_FAULT;
+        if(c->work==W_CALL_STATUS||c->work==W_CALL)return WHY_BUSY;
+    }
+    return WHY_NONE;
+}
 void dock_command(Dock *d,const char *id,uint64_t order,uint8_t card,uint8_t op) {
-    if(strlen(id)!=32||!order||order>INT64_MAX||card<1||card>2||op<OP_CAP||op>OP_STOP) {
+    if(strlen(id)!=32||!order||order>INT64_MAX||card<1||card>2||op<OP_CAP||op>OP_HOME||
+       (op==OP_HOME&&card!=1)) {
         dock_bad_command(d,id);return;
     }
     for(unsigned i=0;i<DOCK_RECEIPTS;i++) {
@@ -110,7 +124,15 @@ void dock_command(Dock *d,const char *id,uint64_t order,uint8_t card,uint8_t op)
     if(order<=c->last_order||(op==OP_CALL&&order<=c->stop_order))why=WHY_SUPERSEDED;
     else {
         c->last_order=order;if(op==OP_STOP)c->stop_order=order;
-        if(op==OP_CAP) {
+        if(d->home_mask&&op!=OP_STOP)why=WHY_BUSY;
+        else if(op==OP_HOME) {
+            const DockServoConfig *a=&d->calibration[0],*b=&d->calibration[1];
+            if(d->servo_card!=DOCK_NONE)why=WHY_BUSY;
+            else if(!servo_valid(a)||!servo_valid(b)||
+                    (uint64_t)a->retract_ms+a->settle_ms+b->retract_ms+b->settle_ms>=29000)
+                why=WHY_NOT_CALIBRATED;
+            else why=home_check(d);
+        } else if(op==OP_CAP) {
             if(d->servo_card!=DOCK_NONE)why=WHY_BUSY;
             else if(c->present!=P_PRESENT||!c->sensor.raw||!c->sensor.stable)why=WHY_NO_CARD;
             else if(!servo_valid(&d->calibration[card-1]))why=WHY_NOT_CALIBRATED;
@@ -123,7 +145,9 @@ void dock_command(Dock *d,const char *id,uint64_t order,uint8_t card,uint8_t op)
     }
     if(why){ack(d,id,"REJECTED");finish(d,index,RES_FAILED,why);return;}
     ack(d,id,"ACCEPTED");
-    if(op==OP_CAP) {
+    if(op==OP_HOME) {
+        d->home_mask=3;d->home_receipt=index;d->home_failure=WHY_NONE;
+    } else if(op==OP_CAP) {
         if(c->cap_receipt!=DOCK_NONE)d->receipts[c->cap_receipt].pinned=false;
         c->cap_receipt=index;r->pinned=true;memcpy(c->cap,id,33);c->returned[0]=0;
         c->taken=false;c->servo_started=d->now;
@@ -232,7 +256,35 @@ static void return_if_ready(Dock *d,unsigned i) {
        !due(d->now,c->sensor.changed,30)||c->servo!=S_IDLE||d->servo_card==i)return;
     memcpy(c->returned,c->cap,33);c->taken=false;d->stat_dirty=true;buzz(d,true);
 }
+static void home_service(Dock *d) {
+    if(d->home_receipt!=DOCK_NONE&&!d->home_failure)d->home_failure=home_check(d);
+    if(d->servo_card!=DOCK_NONE) {
+        unsigned i=d->servo_card;DockCard *c=&d->cards[i];
+        const DockServoConfig *s=&d->calibration[i];
+        if(!due(d->now,c->servo_started,s->retract_ms+s->settle_ms))return;
+        d->io.servo(d->io.context,(uint8_t)(i+1),0);c->servo=S_IDLE;
+        d->servo_card=DOCK_NONE;d->home_mask&=(uint8_t)~(1u<<i);d->stat_dirty=true;
+    }
+    if(d->home_mask&&!d->home_failure) {
+        unsigned i=(d->home_mask&1u)?0u:1u;
+        DockCard *c=&d->cards[i];
+        d->servo_card=(uint8_t)i;c->servo=S_RETRACT;c->servo_started=d->now;
+        d->io.servo(d->io.context,(uint8_t)(i+1),d->calibration[i].rest_us);
+        d->stat_dirty=true;return;
+    }
+    d->home_mask=0;
+    if(d->home_receipt==DOCK_NONE)return;
+    if(!d->home_failure)for(unsigned i=0;i<2;i++) {
+        DockCard *c=&d->cards[i];
+        if(c->cap_receipt!=DOCK_NONE)d->receipts[c->cap_receipt].pinned=false;
+        c->cap_receipt=DOCK_NONE;c->cap[0]=c->returned[0]=0;c->taken=false;
+    }
+    finish(d,d->home_receipt,d->home_failure?RES_UNKNOWN:RES_DONE,
+           d->home_failure?d->home_failure:WHY_HOME_DONE);
+    d->home_receipt=DOCK_NONE;
+}
 static void servo_service(Dock *d) {
+    if(d->home_mask){home_service(d);return;}
     if(d->servo_card==DOCK_NONE)return;
     unsigned i=d->servo_card;DockCard *c=&d->cards[i];const DockServoConfig *s=&d->calibration[i];
     uint32_t age=d->now-c->servo_started;
@@ -285,7 +337,7 @@ void dock_tick(Dock *d,uint32_t now,const bool sensor[2],const bool button[2]) {
         DockCard *c=&d->cards[i];
         if(debounce(&c->sensor,sensor[i],now))sensor_changed(d,i);
         if(debounce(&c->button,button[i],now)&&c->button.stable) {
-            if(!c->work&&!c->internal_stop){c->work=W_CALL_STATUS;c->active=DOCK_NONE;}
+            if(!d->home_mask&&!c->work&&!c->internal_stop){c->work=W_CALL_STATUS;c->active=DOCK_NONE;}
             else buzz(d,false);
         }
         if(c->link==L_UP&&due(now,c->rf_seen,3001)){c->link=L_DOWN;c->alarm=A_UNKNOWN;d->stat_dirty=true;}

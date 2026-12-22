@@ -86,6 +86,7 @@ public final class PaymentCoordinator {
         return new NotificationStatus(lastTransactionIdentity, receivedMoney, available, wifi, apiReady,
                 orphaned || notificationAttention || notificationRpcUnknown || state == State.UNKNOWN || state == State.LOST);
     }
+    boolean audioReady() { return available && audioReady; }
     public String deviceStatus() {
         return "Loa: " + (available ? "UART đã phản hồi" : "UART chưa sẵn sàng")
                 + " · Wi-Fi " + (wifi ? "có" : "không") + " · API " + (apiReady ? "sẵn sàng" : "chưa sẵn sàng")
@@ -153,6 +154,7 @@ public final class PaymentCoordinator {
         if (event instanceof SpeakerService.Link link) {
             available = link.available();
             if (!available) {
+                audioReady = false;
                 wifi = false; apiReady = false;
                 if (isActive()) { synchronizedSession = false; needsSync = true; speaker.forget(syncCommand); syncCommand = null; recoveryFrames.clear(); }
                 detail = isActive() ? "UART gián đoạn: giữ khóa bill; reconnect phải đối chiếu cùng boot/phiên." : link.detail();

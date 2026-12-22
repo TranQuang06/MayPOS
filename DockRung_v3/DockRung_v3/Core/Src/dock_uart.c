@@ -60,6 +60,13 @@ static void line(DockParser *p,Dock *d) {
     if(overflow||fields!=5||!number(f[2],&order)||!number(f[3],&card)||card>2||!op) {
         dock_bad_command(d,f[1]);return;
     }
+    /* The installed bridge only forwards CAP/CALL/STOP. The backend reserves
+     * this UUID namespace for HOME and requires the STM's HOME_DONE receipt. */
+    const char *id=f[1];
+    if(!strncmp(id,"444f434b",8)&&id[12]=='8'&&strchr("89ab",id[16])) {
+        if(op!=OP_STOP||card!=1){dock_bad_command(d,id);return;}
+        op=OP_HOME;
+    }
     dock_command(d,f[1],order,(uint8_t)card,op);
 }
 void dock_parse_timeout(DockParser *p,uint32_t now) {

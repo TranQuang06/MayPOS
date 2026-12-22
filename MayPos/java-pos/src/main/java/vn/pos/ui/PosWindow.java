@@ -57,21 +57,20 @@ public final class PosWindow implements AutoCloseable {
     private final Config config;
     private final SupabaseClient client;
     private final vn.pos.dock.DockCoordinator dock;
-    private VBox dockPanel;
     private List<OrderDetail> dockOrders = List.of();
     private Label dockStatus;
+    private Button resetDockLinks;
+    private Label resetDockStatus;
     private final List<DockSlotView> dockSlots = new ArrayList<>();
     private final Map<String, OrderCardView> orderCardViews = new HashMap<>();
     private final Cart cart = new Cart();
     private final SerialDisplay serial;
     private final UartDiscovery discovery;
-    private Label serialStatus;
     private final SpeakerService speaker;
     private final PaymentCoordinator payments;
     private final FxNotifications notifications;
     private final PauseTransition liveOutage = new PauseTransition(Duration.seconds(10));
     private boolean liveDisconnected = true;
-    private Label speakerStatus;
     private Label speakerConfigStatus;
     private Dialog<Void> speakerDialog;
     private Label speakerConfigResult;
@@ -97,7 +96,7 @@ public final class PosWindow implements AutoCloseable {
     private boolean ordersLoading;
     private boolean ordersQueued;
     private Label status;
-    private Label liveStatus;
+    private SystemView systemView;
     private Label menuStatus;
     private Label orderStatus;
     private Label historyStatus;
@@ -152,7 +151,7 @@ public final class PosWindow implements AutoCloseable {
         dock = new vn.pos.dock.DockCoordinator(client, PosWindow::fx, this::dockChanged);
         discovery = backend == null ? new UartDiscovery(update -> Platform.runLater(this::devicesChanged))
                 : new UartDiscovery(backend, update -> Platform.runLater(this::devicesChanged));
-        serial = new SerialDisplay(discovery, update -> Platform.runLater(this::devicesChanged));
+        serial = new SerialDisplay(discovery, update -> Platform.runLater(() -> updateTft(update)));
         speaker = new SpeakerService(discovery, this::queueSpeaker);
         payments = new PaymentCoordinator(cart, new PaymentCoordinator.Speaker() {
             @Override public String command(String type, com.fasterxml.jackson.databind.node.ObjectNode fields) { return speaker.command(type, fields); }
@@ -206,6 +205,7 @@ public final class PosWindow implements AutoCloseable {
     private void showLogin() {
         serial.submit(BillProjection.waiting());
         shell = null;
+        systemView = null;
         VBox brand = new VBox(16, label("MayPos", "brand-title"), label("Quầy thu ngân", "brand-subtitle"),
                 label("Tạo đơn · Xác nhận thanh toán\nTheo dõi bếp · Giao món", "brand-copy"));
         brand.getStyleClass().add("login-brand");
@@ -224,7 +224,7 @@ public final class PosWindow implements AutoCloseable {
         login.setId("login-button");
         login.setMaxWidth(Double.MAX_VALUE);
         VBox form = new VBox(12, label("Bắt đầu bán hàng", "page-title"), field("Email", email), field("Mật khẩu", password), login, error,
-                serialStatusLabel(), speakerStatusLabel(), button("Cấu hình loa chuyển khoản", "secondary", this::configureSpeaker),
+                button("Cấu hình loa chuyển khoản", "secondary", this::configureSpeaker),
                 button("Thoát ứng dụng", "secondary", this::requestExit));
         form.getStyleClass().add("login-form");
         form.setMaxWidth(430);
@@ -265,19 +265,24 @@ public final class PosWindow implements AutoCloseable {
         liveDisconnected = true; liveOutage.playFromStart();
         shell.getStyleClass().add("app-shell");
         Label brand = label("MayPos", "nav-brand");
-        Button sales = button("Bán hàng", "nav-button", () -> navigate(salesView));
-        ordersNavigation = button("Đơn phục vụ", "nav-button", () -> { navigate(ordersView); refreshOrders(); });
-        Button history = button("Lịch sử đơn", "nav-button", () -> { navigate(historyView); loadHistory(); });
-        managementNavigation = button("Quản trị menu", "nav-button", this::openAdmin);
-        Button reauth = button("Đăng nhập lại POS", "nav-secondary", this::reauthenticate);
-        Button logout = button("Đăng xuất", "nav-secondary", this::logout);
-        Button exit = button("Thoát ứng dụng", "nav-secondary", this::requestExit);
+        Button sales = navButton("Bán hàng", "nav-button", SystemView.Icon.SALES, () -> navigate(salesView));
+        ordersNavigation = navButton("Đơn phục vụ", "nav-button", SystemView.Icon.ORDERS, () -> { navigate(ordersView); refreshOrders(); });
+        Button history = navButton("Lịch sử đơn", "nav-button", SystemView.Icon.HISTORY, () -> { navigate(historyView); loadHistory(); });
+        Button system = navButton(SystemView.TITLE, "nav-button", SystemView.Icon.LINK, () -> navigate(systemView));
+        system.setId("system-navigation");
+        managementNavigation = navButton("Quản trị menu", "nav-button", SystemView.Icon.MENU, this::openAdmin);
+        Button reauth = navButton("Đăng nhập lại POS", "nav-secondary", SystemView.Icon.KEY, this::reauthenticate);
+        Button logout = navButton("Đăng xuất", "nav-secondary", SystemView.Icon.LOGOUT, this::logout);
+        Button exit = navButton("Thoát ứng dụng", "nav-secondary", SystemView.Icon.EXIT, this::requestExit);
         Region gap = new Region(); VBox.setVgrow(gap, Priority.ALWAYS);
-        liveStatus = label("Trực tiếp: đang kết nối…", "live-status");
-        liveStatus.setWrapText(true);
+        Button checkCloud = button("Kiểm tra API và dữ liệu", "secondary", this::refreshOrders);
+        checkCloud.setId("system-check-cloud");
+        Button rescan = button("Tìm lại thiết bị USB–UART", "secondary", discovery::rescan);
+        rescan.setId("system-rescan");
         Label account = label(client.currentEmail(), "nav-account"); account.setWrapText(true);
-        VBox navigation = new VBox(8, brand, label("Quầy thu ngân", "nav-caption"), sales, ordersNavigation, history, managementNavigation, gap,
-                liveStatus, serialStatusLabel(), speakerStatusLabel(), button("Cấu hình loa", "nav-secondary", this::configureSpeaker), account, reauth, logout, exit);
+        account.setGraphic(SystemView.Icon.ACCOUNT.graphic());
+        VBox navigation = new VBox(8, brand, label("Quầy thu ngân", "nav-caption"), sales, ordersNavigation, history, system,
+                managementNavigation, gap, account, reauth, logout, exit);
         navigation.getStyleClass().add("navigation");
         navigation.setPrefWidth(192); navigation.setMinWidth(192); navigation.setMaxWidth(192);
         for (Node node : navigation.getChildren()) if (node instanceof Button b) b.setMaxWidth(Double.MAX_VALUE);
@@ -292,11 +297,16 @@ public final class PosWindow implements AutoCloseable {
         BorderPane content = new BorderPane(workspace); content.setBottom(status); shell.setCenter(content);
         content.setTop(notifications.view());
         createSales(); createOrders(); createHistory();
+        systemView = new SystemView(config.url().getHost(), checkCloud, rescan,
+                button("Cấu hình loa chuyển khoản", "secondary", this::configureSpeaker), createDockPanel());
+        dockChanged();
+        devicesChanged();
         dock.start();
         navigationButtons.clear();
         navigationButtons.put(salesView, sales);
         navigationButtons.put(ordersView, ordersNavigation);
         navigationButtons.put(historyView, history);
+        navigationButtons.put(systemView, system);
         navigate(salesView);
         install(shell);
         renderCart(); refreshMenu(); refreshOrders();
@@ -638,8 +648,8 @@ public final class PosWindow implements AutoCloseable {
     }
 
     private void liveChanged(String text) {
-        if (liveStatus != null) liveStatus.setText("Trực tiếp: " + text);
         boolean connected = text.equals("Cập nhật bếp trực tiếp đã kết nối.");
+        if (systemView != null) systemView.realtime(connected, text);
         if (connected) {
             if (liveDisconnected) notifications.state().reconnect();
             liveDisconnected = false; liveOutage.stop();
@@ -663,8 +673,7 @@ public final class PosWindow implements AutoCloseable {
 
     private void paymentChanged() {
         if (closed) return;
-        if (speakerStatus != null) speakerStatus.setText(speakerDeviceText());
-        if (speakerConfigStatus != null) speakerConfigStatus.setText(speakerDeviceText() + "\n" + payments.detail());
+        updateSpeakerConnection();
         paymentNotifications();
         if (shell == null || billLines == null) return;
         renderCart();
@@ -677,13 +686,21 @@ public final class PosWindow implements AutoCloseable {
     private void dockChanged() {
         if (closed) return;
         if (shell != null) {
-            notifications.state().dock(dock.cards(), dock.snapshotOnline(), Instant.now());
+            notifications.state().dock(dock.cards(), dock.snapshotOnline(), System.nanoTime());
             notifications.state().commands(dock.notificationCommands());
             checkNotificationAuth();
         }
-        if (dockPanel == null) return;
+        if (systemView == null) return;
+        boolean signedIn = client.isLoggedIn();
+        boolean readable = dock.snapshotOnline();
+        long now = System.nanoTime();
+        systemView.dock(signedIn, readable, dock.cards(), now);
         dockStatus.setText(dock.message());
-        for (DockSlotView slot : dockSlots) slot.update();
+        String blocked = dock.resetBlockReason(), feedback = dock.resetFeedback();
+        resetDockLinks.setDisable(!blocked.isEmpty());
+        resetDockStatus.setText(feedback.isEmpty() ? blocked : blocked.isEmpty() ? feedback : feedback + "\n" + blocked);
+        showNode(resetDockStatus, !resetDockStatus.getText().isEmpty());
+        for (DockSlotView slot : dockSlots) slot.update(signedIn && readable, now);
         for (OrderCardView card : orderCardViews.values()) card.actions.update();
     }
 
@@ -697,6 +714,7 @@ public final class PosWindow implements AutoCloseable {
     private final class DockSlotView {
         private final int id;
         private final VBox overview = new VBox(4);
+        private final Label rf = label("", "system-badge");
         private final Label availability = label("", "dock-slot-status");
         private final Label pickup = label("", "muted");
         private final Label mapping = label("", "muted");
@@ -713,10 +731,10 @@ public final class PosWindow implements AutoCloseable {
         private DockSlotView(int id) {
             this.id = id;
             overview.setId("dock-slot-" + id);
-            overview.getStyleClass().add("dock-slot");
-            overview.setMinWidth(0);
-            overview.setPrefWidth(300);
-            overview.getChildren().addAll(label("Thẻ " + id, "field-label"), availability, pickup, mapping, age);
+            overview.getStyleClass().addAll("system-card", "dock-slot");
+            overview.getChildren().addAll(SystemView.iconTitle(SystemView.Icon.CARD, label("Thẻ rung " + id, "system-card-title")),
+                    rf, availability, pickup, mapping, age);
+            rf.setId("dock-rf-" + id);
             pickup.setId("dock-pickup-" + id);
             availability.setId("dock-availability-" + id);
             age.setId("dock-age-" + id);
@@ -744,8 +762,12 @@ public final class PosWindow implements AutoCloseable {
             }
         }
 
-        private void update() {
+        private void update(boolean readable, long now) {
             vn.pos.dock.DockCard c = dock.card(id);
+            boolean fresh = readable && c != null && c.fresh(now);
+            if (!fresh || c.rfOnline() == null) SystemView.showStatus(overview, rf, SystemView.Tone.UNKNOWN, "RF chưa xác minh");
+            else if (c.rfOnline()) SystemView.showStatus(overview, rf, SystemView.Tone.OK, "RF đã kết nối");
+            else SystemView.showStatus(overview, rf, SystemView.Tone.DOWN, "Không có phản hồi RF");
             List<String> issues = dock.cardAllocationIssues(id);
             availability.setText(issues.isEmpty() ? "Sẵn sàng cấp" : "Chưa sẵn sàng · " + issues.getFirst());
             String stateClass = issues.isEmpty() ? "dock-ready" : "dock-blocked";
@@ -753,14 +775,23 @@ public final class PosWindow implements AutoCloseable {
                 availability.getStyleClass().removeAll("dock-ready", "dock-blocked");
                 availability.getStyleClass().add(stateClass);
             }
-            pickup.setText(c != null && c.activeCapId() == null && c.billId() == null && c.lastReturnCapId() != null
+            pickup.setText(!readable ? "" : c != null && c.activeCapId() == null && c.billId() == null && c.lastReturnCapId() != null
                     ? "Lần gần nhất: đã trả thẻ" : dock.pickupStateForCard(id));
-            mapping.setText(billCode(c == null ? null : c.billId()));
+            mapping.setText(!readable ? "Chưa xác minh liên kết đơn"
+                    : c == null ? "Chưa có dữ liệu liên kết" : billCode(c.billId()));
             age.setText(dock.snapshotAgeForCard(id));
-            physical.setText(c == null ? "Chưa có snapshot. Kiểm tra kết nối dock."
-                    : c.present() + " · RF " + (c.rfOnline() == null ? "UNKNOWN" : c.rfOnline() ? "UP" : "DOWN")
-                    + " · alarm " + c.alarm() + " · servo " + (c.servoBusy() ? "BUSY" : "IDLE")
-                    + "\nHiệu chuẩn: " + (c.servoCalibrated() ? "Đã đo" : "Chưa đo — không cấp")
+            physical.setText(!fresh ? "Chưa có báo cáo mới để xác minh cảm biến, tải và servo."
+                    : "Cảm biến: " + switch (c.present()) {
+                        case "PRESENT" -> "Có thẻ tại khe";
+                        case "ABSENT" -> "Không có thẻ tại khe";
+                        default -> "Chưa xác định";
+                    }
+                    + "  |  Tải rung/còi: " + switch (c.alarm()) {
+                        case "ON" -> "Đang bật";
+                        case "OFF" -> "Đã tắt";
+                        default -> "Chưa xác định";
+                    }
+                    + "  |  Servo: " + (c.servoBusy() ? "Đang chạy" : "Đứng yên")
                     + (c.fault() == null ? "" : "\nLỗi: " + c.fault()));
             identity.setText("Bill UUID: " + (c == null || c.billId() == null ? "—" : c.billId())
                     + "\nCAP UUID: " + (c == null || c.activeCapId() == null ? "—" : c.activeCapId()));
@@ -781,6 +812,32 @@ public final class PosWindow implements AutoCloseable {
                 + "\nChỉ xác nhận sau khi thực sự đặt đúng thẻ về khe PRESENT, tắt tải và kiểm tra servo không chạy."
                 + "\nKhông xác nhận thay hiệu chuẩn hoặc để thử đẩy lại. Server sẽ đối chiếu đúng CAP này."))
             dock.confirmCard(expected.cardId(), expected.activeCapId());
+    }
+
+    private void confirmResetDockLinks() {
+        var first = dock.card(1);
+        var second = dock.card(2);
+        if (!dock.resetBlockReason().isEmpty() || first == null || second == null) return;
+        long confirmedSession = session;
+        String title = "Đặt lại dock và hai thẻ";
+        Alert dialog = new Alert(Alert.AlertType.CONFIRMATION);
+        dialog.initOwner(stage);
+        dialog.setTitle(title);
+        dialog.setHeaderText("Đưa hai servo về vị trí xuất phát và gỡ liên kết thẻ?");
+        dialog.setContentText("Thẻ 1: " + resetBillLabel(first.billId()) + "\nThẻ 2: " + resetBillLabel(second.billId())
+                + "\n\nChỉ tiếp tục khi dock có Wi-Fi ổn định, cả hai thẻ ở đúng khe và đã ngừng rung."
+                + "\nServo sẽ di chuyển: để tay và vật cản ra khỏi cơ cấu. Không hủy đơn.");
+        ButtonType cancel = new ButtonType("Quay lại", ButtonBar.ButtonData.CANCEL_CLOSE);
+        ButtonType reset = new ButtonType(title, ButtonBar.ButtonData.OTHER);
+        dialog.getButtonTypes().setAll(cancel, reset);
+        ((Button) dialog.getDialogPane().lookupButton(cancel)).setDefaultButton(true);
+        style(dialog);
+        if (dialog.showAndWait().orElse(cancel) == reset && !closed && session == confirmedSession)
+            dock.resetCards(first.activeCapId(), second.activeCapId());
+    }
+
+    private String resetBillLabel(String bill) {
+        return bill == null ? "Chưa gắn đơn" : billCode(bill) + " · " + bill;
     }
 
     private final class BillDockActions extends VBox {
@@ -880,37 +937,41 @@ public final class PosWindow implements AutoCloseable {
         serviceSummary = label("Đang đọc trạng thái bếp…", "order-summary");
         dockOrders = List.of();
         orderCardViews.clear();
+        orderCards = new FlowPane(12, 12); orderCards.setPadding(new Insets(2, 4, 12, 2));
+        VBox content = new VBox(12, serviceSummary, orderStatus, orderCards);
+        ScrollPane list = scroll(content); VBox.setVgrow(list, Priority.ALWAYS);
+        ordersView = new VBox(16, heading("Đơn đang phục vụ", refresh),
+                label("Đơn chờ giao ở đầu. Cấp / gọi thẻ theo từng đơn; hoàn tất giao món là thao tác riêng.", "muted"), list);
+        ordersView.setId("orders-view");
+    }
+
+    private VBox createDockPanel() {
         dockSlots.clear();
         dockStatus = label(dock.message(), "muted");
         dockStatus.setId("dock-status");
-        FlowPane slots = new FlowPane(12, 8);
+        VBox[] slotCards = new VBox[2];
         VBox technical = new VBox(12);
         for (int id = 1; id <= 2; id++) {
             DockSlotView slot = new DockSlotView(id);
             dockSlots.add(slot);
-            slot.overview.prefWidthProperty().bind(javafx.beans.binding.Bindings.createDoubleBinding(() -> {
-                double width = Math.max(0, slots.getWidth());
-                return width >= 620 ? (width - 12) / 2 : width;
-            }, slots.widthProperty()));
-            slots.getChildren().add(slot.overview);
+            slotCards[id - 1] = slot.overview;
             technical.getChildren().add(slot.technical);
         }
-        technical.getChildren().add(dockStatus);
+        resetDockLinks = button("Đặt lại dock và hai thẻ", "danger-link", this::confirmResetDockLinks);
+        resetDockLinks.setId("dock-reset-links");
+        resetDockStatus = label("", "muted");
+        resetDockStatus.setWrapText(true);
+        resetDockStatus.setId("dock-reset-status");
+        technical.getChildren().addAll(dockStatus, new Separator(), resetDockLinks, resetDockStatus);
         TitledPane technician = new TitledPane("Kỹ thuật dock", technical);
         technician.setId("dock-technician");
         technician.setAccessibleHelp("Mở kiểm tra khe, thử gọi, dừng, xác nhận ngoại lệ và xem chi tiết lệnh.");
         technician.setExpanded(false);
         technician.setAnimated(false);
         technician.getStyleClass().add("dock-details");
-        dockPanel = new VBox(8, slots, technician);
-        dockPanel.setId("dock-panel");
-        dockChanged();
-        orderCards = new FlowPane(12, 12); orderCards.setPadding(new Insets(2, 4, 12, 2));
-        VBox content = new VBox(12, serviceSummary, dockPanel, orderStatus, orderCards);
-        ScrollPane list = scroll(content); VBox.setVgrow(list, Priority.ALWAYS);
-        ordersView = new VBox(16, heading("Đơn đang phục vụ", refresh),
-                label("Đơn chờ giao ở đầu. Cấp / gọi thẻ theo từng đơn; hoàn tất giao món là thao tác riêng.", "muted"), list);
-        ordersView.setId("orders-view");
+        VBox panel = new VBox(10, SystemView.cards(slotCards), technician);
+        panel.setId("dock-panel");
+        return panel;
     }
 
     private void refreshOrders() {
@@ -921,6 +982,9 @@ public final class PosWindow implements AutoCloseable {
         client.activeOrders().whenComplete((orders, failure) -> fx(() -> {
             if (!valid(epoch) || request != orderRequest) return;
             ordersLoading = false;
+            if (systemView != null) systemView.cloudResult(client.isLoggedIn(),
+                    failure == null ? null : unwrap(failure), TIME.format(Instant.now()),
+                    failure == null ? "" : message(failure));
             notifications.state().condition("snapshot", failure != null,
                     "Không tải được snapshot đơn. Dữ liệu hiển thị có thể đã cũ; kiểm tra mạng/API rồi Làm mới.", null);
             if (failure != null) notifications.state().reconnect();
@@ -1206,13 +1270,23 @@ public final class PosWindow implements AutoCloseable {
             if (password.getText().isEmpty()) { result.setText("Nhập mật khẩu."); return; }
             String secret = password.getText(); password.clear(); submit.setDisable(true); closeButton.setDisable(true); email.setDisable(true); password.setDisable(true);
             dialog.setOnCloseRequest(e -> { if (submit.isDisabled()) e.consume(); });
+            dock.stop();
+            ++orderRequest; ordersLoading = false; ordersQueued = false;
             client.login(email.getText().strip(), secret).whenComplete((ignored, failure) -> fx(() -> {
                 if (!valid(epoch) || !dialog.isShowing()) return;
                 submit.setDisable(false); closeButton.setDisable(false); email.setDisable(false); password.setDisable(false);
-                if (failure != null) result.setText(message(failure));
-                else {
+                if (failure != null) {
+                    result.setText(message(failure));
+                    liveChanged("Đăng nhập lại POS để kết nối cập nhật bếp.");
+                    systemView.cloudResult(false, null, "", "");
+                    dockChanged();
+                } else {
                     dialog.close(); status.setText("Đã đăng nhập lại. Đơn và mã xác nhận không thay đổi.");
                     notifications.state().condition("auth", false, "", null);
+                    systemView.cloudChecking();
+                    liveChanged("Đang kết nối cập nhật bếp…");
+                    dock.start();
+                    dockChanged();
                     serial.submit(BillProjection.from(cart));
                     client.subscribe(() -> fx(() -> { if (valid(epoch)) liveDebounce.playFromStart(); }),
                             text -> fx(() -> { if (valid(epoch)) liveChanged(text); }));
@@ -1506,29 +1580,26 @@ public final class PosWindow implements AutoCloseable {
 
     private void devicesChanged() {
         if (closed) return;
-        if (serialStatus != null) serialStatus.setText(discovery.status(UartDiscovery.Role.TFT).text() + "\n" + serial.status().text());
-        paymentChanged();
+        updateTft(serial.status());
+        updateSpeakerConnection();
+    }
+
+    private void updateTft(SerialDisplay.Status update) {
+        if (!closed && systemView != null) systemView.tft(discovery.status(UartDiscovery.Role.TFT), update);
+    }
+
+    private void updateSpeakerConnection() {
+        if (systemView != null) systemView.speaker(discovery.status(UartDiscovery.Role.SPEAKER),
+                payments.notificationStatus(), payments.audioReady());
+        if (speakerConfigStatus != null) speakerConfigStatus.setText(speakerDeviceText() + "\n" + payments.detail());
     }
 
     private String speakerDeviceText() {
         return discovery.status(UartDiscovery.Role.SPEAKER).text() + "\n" + payments.deviceStatus();
     }
 
-    private Label serialStatusLabel() {
-        serialStatus = label(discovery.status(UartDiscovery.Role.TFT).text() + "\n" + serial.status().text(), "live-status");
-        serialStatus.setId("uart-status");
-        serialStatus.setWrapText(true);
-        return serialStatus;
-    }
-
     public SpeakerService speakerService() { return speaker; }
     public PaymentCoordinator paymentCoordinator() { return payments; }
-
-    private Label speakerStatusLabel() {
-        speakerStatus = label(speakerDeviceText(), "live-status");
-        speakerStatus.setId("speaker-status"); speakerStatus.setWrapText(true);
-        return speakerStatus;
-    }
 
     private void configureSpeaker() {
         if (speakerDialog != null && speakerDialog.isShowing()) { speakerDialog.getDialogPane().getScene().getWindow().requestFocus(); return; }
@@ -1593,6 +1664,12 @@ public final class PosWindow implements AutoCloseable {
     }
     private static Button button(String text, String classes, Runnable action) {
         Button button = new Button(text); button.getStyleClass().addAll(classes.split(" ")); button.setOnAction(event -> action.run()); return button;
+    }
+    private static Button navButton(String text, String style, SystemView.Icon icon, Runnable action) {
+        Button button = button(text, style, action);
+        button.setGraphic(icon.graphic());
+        button.setWrapText(true);
+        return button;
     }
     private static VBox field(String text, Node control) {
         Label caption = label(text, "field-label"); caption.setLabelFor(control);

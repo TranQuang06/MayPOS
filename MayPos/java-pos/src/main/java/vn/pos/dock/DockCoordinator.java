@@ -4,12 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import vn.pos.api.ApiException;
 import vn.pos.api.SupabaseClient;
 import vn.pos.core.Domain.OrderDetail;
-import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import static vn.pos.dock.DockTransport.Op.*;
 
 /** Mutable state is confined to the UI dispatcher. Poll/reconnect only read; every write is manual. */
@@ -19,7 +17,7 @@ public final class DockCoordinator implements AutoCloseable {
     private final DockTransport api;
     private final Consumer<Runnable> dispatch;
     private final Runnable changed;
-    private final Clock clock;
+    private final LongSupplier nanoTime;
     private final Map<String, Pending> commands = new LinkedHashMap<>();
     private final Map<String, Pending> billActions = new HashMap<>();
     private final Set<Integer> confirming = new HashSet<>();
@@ -28,10 +26,35 @@ public final class DockCoordinator implements AutoCloseable {
     private List<DockCard> cards = List.of();
     private ScheduledExecutorService timer;
     private boolean polling, online, disposed;
+    private HomeReset homeReset;
+    private boolean awaitingResetSnapshot;
+    private int writesInFlight; // Includes requests from a stopped session until their futures actually settle.
+    private long sessionGeneration;
+    private String resetFeedback = "";
     private long generation;
     private int next = 1;
     private String account;
     private String message = "Dock chưa có dữ liệu; bán hàng vẫn hoạt động.";
+
+    private static UUID newHomeCommandId() {
+        UUID random = UUID.randomUUID();
+        // Legacy relay passes the UUID unchanged; only the dock interprets this marker.
+        return new UUID(0x444f434b00008000L | (random.getMostSignificantBits() & 0x00000000ffff0fffL),
+                random.getLeastSignificantBits());
+    }
+
+    private static final class HomeReset {
+        final UUID id = newHomeCommandId();
+        final UUID first, second;
+        String status = "";
+        final List<DockCard> before;
+        boolean sending, reading;
+        HomeReset(UUID first, UUID second, List<DockCard> before) {
+            this.first = first;
+            this.second = second;
+            this.before = before;
+        }
+    }
 
     private static final class Pending {
         final UUID id = UUID.randomUUID();
@@ -41,7 +64,7 @@ public final class DockCoordinator implements AutoCloseable {
         final String feedbackBill;
         String failure = "";
         JsonNode receipt;
-        boolean sending, reading, reconciled;
+        boolean sending, reading, reconciled, resetReleased;
         Pending(int card, DockTransport.Op op, UUID bill, String feedbackBill) {
             this.card = card; this.op = op; this.bill = bill; this.feedbackBill = feedbackBill;
         }
@@ -53,19 +76,26 @@ public final class DockCoordinator implements AutoCloseable {
         this(DockTransport.authenticated(api), dispatch, changed);
     }
     public DockCoordinator(DockTransport api, Consumer<Runnable> dispatch, Runnable changed) {
-        this(api, dispatch, changed, Clock.systemUTC());
+        this(api, dispatch, changed, System::nanoTime);
     }
-    public DockCoordinator(DockTransport api, Consumer<Runnable> dispatch, Runnable changed, Clock clock) {
+    public DockCoordinator(DockTransport api, Consumer<Runnable> dispatch, Runnable changed, LongSupplier nanoTime) {
         this.api = Objects.requireNonNull(api);
         this.dispatch = Objects.requireNonNull(dispatch);
         this.changed = Objects.requireNonNull(changed);
-        this.clock = Objects.requireNonNull(clock);
+        this.nanoTime = Objects.requireNonNull(nanoTime);
         account = api.currentEmail();
+        sessionGeneration = api.sessionGeneration();
     }
     public void start() {
         if (timer != null) return;
         disposed = false;
+        if (!Objects.equals(account, api.currentEmail())) {
+            homeReset = null;
+            cards = List.of();
+            resetFeedback = "";
+        } else if (homeReset != null) cards = homeReset.before;
         account = api.currentEmail();
+        sessionGeneration = api.sessionGeneration();
         timer = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "pos-dock"); t.setDaemon(true); return t;
         });
@@ -95,12 +125,14 @@ public final class DockCoordinator implements AutoCloseable {
         return List.copyOf(result);
     }
     public boolean unresolved() {
-        return cards.stream().anyMatch(c -> c.billId() != null || c.activeCapId() != null || c.needsCheck())
+        return homeReset != null || awaitingResetSnapshot
+                || cards.stream().anyMatch(c -> c.billId() != null || c.activeCapId() != null || c.needsCheck())
                 || commands.values().stream().anyMatch(p -> !p.reconciled && (!p.terminal()
                 || p.op == CAP && !Set.of("FAILED", "EXPIRED").contains(p.status())));
     }
     private boolean authenticated() {
-        return !disposed && api.isLoggedIn() && Objects.equals(account, api.currentEmail());
+        return !disposed && api.isLoggedIn() && sessionGeneration == api.sessionGeneration()
+                && Objects.equals(account, api.currentEmail());
     }
     private boolean capBlocked(Pending p) {
         return p != null && !p.reconciled && !Set.of("FAILED", "EXPIRED").contains(p.status());
@@ -122,7 +154,7 @@ public final class DockCoordinator implements AutoCloseable {
                     ? "Chưa rõ kết quả cấp; kiểm tra thẻ hiện tại, không cấp thẻ khác."
                     : "Lệnh cấp trước chưa được giải quyết; xem phản hồi hoặc thử lại cùng lệnh.");
         }
-        Instant now = clock.instant();
+        long now = nanoTime.getAsLong();
         List<String> first = cardAllocationIssues(1, now), second = cardAllocationIssues(2, now);
         if (issues.isEmpty()) {
             int target = next == 1 ? (first.isEmpty() ? 1 : second.isEmpty() ? 2 : 0)
@@ -151,17 +183,18 @@ public final class DockCoordinator implements AutoCloseable {
 
     public List<String> cardAllocationIssues(int id) {
         requireCard(id);
-        return cardAllocationIssues(id, clock.instant());
+        return cardAllocationIssues(id, nanoTime.getAsLong());
     }
-    private List<String> cardAllocationIssues(int id, Instant now) {
+    private List<String> cardAllocationIssues(int id, long now) {
         List<String> issues = new ArrayList<>();
+        if (homeReset != null || awaitingResetSnapshot) issues.add("Đang đặt lại cả hai thẻ.");
         if (!authenticated()) issues.add("Cần đăng nhập lại đúng tài khoản.");
         if (!online) issues.add("Không có kết nối đọc dock; kiểm tra mạng và chờ tải lại.");
         DockCard c = card(id);
         if (c == null) issues.add("Chưa có dữ liệu khe; kiểm tra kết nối dock.");
         else {
-            if (c.seen() == null) issues.add("Chưa có thời điểm cập nhật; chờ dock gửi dữ liệu mới.");
-            else if (c.seen().isAfter(now)) issues.add("Thời gian dock ở tương lai; đồng bộ giờ Windows rồi tải lại.");
+            if (c.ageUs() == null) issues.add("Chưa có tuổi dữ liệu từ máy chủ; chờ dock cập nhật.");
+            else if (c.ageUs() < 0) issues.add("Thời điểm cập nhật ở tương lai so với máy chủ; chờ dữ liệu mới.");
             else if (!c.fresh(now)) issues.add("Dữ liệu cũ quá 5 giây; kiểm tra kết nối và chờ cập nhật.");
             if (!"PRESENT".equals(c.present())) issues.add("ABSENT".equals(c.present())
                     ? "Không có thẻ tại khe; đặt thẻ đúng vị trí."
@@ -181,10 +214,10 @@ public final class DockCoordinator implements AutoCloseable {
     public String snapshotAgeForCard(int id) {
         requireCard(id);
         DockCard c = card(id);
-        if (c == null || c.seen() == null) return "Chưa có thời gian cập nhật";
-        Instant now = clock.instant();
-        if (c.seen().isAfter(now)) return "Giờ dock ở tương lai · đồng bộ giờ Windows";
-        return Duration.between(c.seen(), now).toSeconds() + "s · " + (c.fresh(now) ? "MỚI" : "CŨ");
+        if (c == null || c.ageUs() == null) return "Chưa có tuổi dữ liệu từ máy chủ";
+        if (c.ageUs() < 0) return "Thời điểm cập nhật ở tương lai so với máy chủ";
+        long now = nanoTime.getAsLong();
+        return c.ageSeconds(now) + "s · " + (c.fresh(now) ? "MỚI" : "CŨ");
     }
 
     public boolean canAllocate(OrderDetail detail) { return allocationPreview(detail).cardId() != 0; }
@@ -192,6 +225,7 @@ public final class DockCoordinator implements AutoCloseable {
         return commands.values().stream().anyMatch(p -> p.card == card && p.op == CAP && capBlocked(p));
     }
     public String callBlockReason(OrderDetail detail) {
+        if (homeReset != null || awaitingResetSnapshot) return "Chờ xác nhận kết quả đặt lại hai thẻ.";
         if (!authenticated()) return "Đăng nhập lại đúng tài khoản để Gọi.";
         List<String> issues = billIssues(detail);
         if (!issues.isEmpty()) return String.join(" ", issues);
@@ -204,26 +238,35 @@ public final class DockCoordinator implements AutoCloseable {
     public boolean canTestCall(int id) {
         requireCard(id);
         DockCard c = card(id);
-        return authenticated() && (c == null || c.billId() == null && c.activeCapId() == null)
+        return authenticated() && homeReset == null && !awaitingResetSnapshot
+                && (c == null || c.billId() == null && c.activeCapId() == null)
                 && !localCapPending(id);
     }
-    public boolean canStop(int id) { requireCard(id); return authenticated(); }
+    public boolean canStop(int id) { requireCard(id); return authenticated() && homeReset == null; }
     public boolean canConfirm(int id) {
         DockCard c = card(id);
-        return authenticated() && online && c != null && c.canConfirm(clock.instant()) && !confirming.contains(id)
+        return authenticated() && homeReset == null && !awaitingResetSnapshot
+                && online && c != null && c.canConfirm(nanoTime.getAsLong()) && !confirming.contains(id)
                 && (c.activeCapId() != null || c.needsCheck());
     }
 
     /** One read cycle; also usable by isolated UI fixtures without starting the timer. */
     public void refresh() {
-        if (disposed || polling || !api.isLoggedIn()) return;
-        if (!Objects.equals(account, api.currentEmail())) {
-            online = false; message = "Tài khoản đã đổi; đọc lại dock sau đăng nhập."; changed.run(); return;
+        if (!authenticated()) return;
+        long g = generation;
+        if (homeReset != null && !"DONE".equals(homeReset.status)) {
+            readHomeReceipt(homeReset, g);
+            return;
+        }
+        if (polling) {
+            if (!cards.isEmpty()) changed.run(); // Age the displayed sample while the next read is outstanding.
+            return;
         }
         polling = true;
-        long g = generation;
         // Receipt failures are independent of the physical snapshot request.
         for (Pending p : commands.values()) readReceipt(p, g);
+        // The server samples during the request. Counting from send, not delivery, never extends freshness.
+        long requestStartNanos = nanoTime.getAsLong();
         api.cards().whenComplete((rows, error) -> dispatch.accept(() -> {
             if (!current(g)) return;
             polling = false;
@@ -233,13 +276,15 @@ public final class DockCoordinator implements AutoCloseable {
                 List<DockCard> observed = new ArrayList<>();
                 Set<Integer> ids = new HashSet<>();
                 for (JsonNode row : rows) {
-                    DockCard c = DockCard.read(row);
+                    DockCard c = DockCard.read(row, requestStartNanos);
                     if (!ids.add(c.cardId())) throw new IllegalArgumentException("Trùng khe dock");
                     observed.add(c);
                 }
                 observed.sort(Comparator.comparingInt(DockCard::cardId));
                 cards = List.copyOf(observed);
                 online = true;
+                if (homeReset != null && "DONE".equals(homeReset.status)) verifyHomeReadback();
+                if (card(1) != null && card(2) != null) awaitingResetSnapshot = false;
                 for (DockCard c : cards)
                     if (c.activeCapId() != null && commands.values().stream().noneMatch(p -> p.id.equals(c.activeCapId())))
                         readObservedReceipt(c.activeCapId(), g);
@@ -322,7 +367,8 @@ public final class DockCoordinator implements AutoCloseable {
         send(p);
     }
     private boolean retryable(Pending p) {
-        return authenticated() && !p.sending && !p.terminal() && !p.reconciled;
+        return authenticated() && homeReset == null && (!awaitingResetSnapshot || p.op == STOP)
+                && !p.sending && !p.terminal() && !p.reconciled;
     }
     public boolean canRetryBill(String bill) {
         return commands.values().stream().anyMatch(p -> bill.equals(p.feedbackBill) && retryable(p));
@@ -336,6 +382,7 @@ public final class DockCoordinator implements AutoCloseable {
         if (p == null) return "";
         String action = switch (p.op) { case CAP -> "Cấp"; case CALL -> "Gọi"; case STOP -> "Dừng"; };
         String prefix = action + " thẻ " + p.card + ": ";
+        if (p.resetReleased) return prefix + "liên kết đã giải phóng; không gửi lại lệnh cũ.";
         if (p.op == CAP && p.reconciled) return prefix + "đã trả thẻ · đã giải phóng liên kết.";
         if (p.sending) return prefix + "đang gửi; chờ xác nhận.";
         if (!p.failure.isEmpty()) return prefix + p.failure;
@@ -365,7 +412,9 @@ public final class DockCoordinator implements AutoCloseable {
         p.failure = "";
         if (p.feedbackBill != null) billActions.put(p.feedbackBill, p);
         long g = generation;
+        ++writesInFlight;
         api.submit(p.id, p.card, p.op, p.bill).whenComplete((result, error) -> dispatch.accept(() -> {
+            --writesInFlight;
             if (!current(g)) return;
             p.sending = false;
             if (p.terminal()) {
@@ -399,12 +448,16 @@ public final class DockCoordinator implements AutoCloseable {
         if (!canConfirm(id)) return;
         confirming.add(id);
         long g = generation;
+        long requestStartNanos = nanoTime.getAsLong();
+        ++writesInFlight;
         api.confirmCard(id, expectedCapId).whenComplete((result, error) -> dispatch.accept(() -> {
+            --writesInFlight;
             if (!current(g)) return;
             confirming.remove(id);
             if (error != null) message = "Chưa xác nhận khe " + id + ": " + safe(error) + ". Giữ nguyên liên kết.";
             else if ("OK".equals(result.path("code").asText()) && result.path("card").path("card_id").asInt() == id) {
-                DockCard confirmed = DockCard.read(result.get("card"));
+                // The base-table RPC row has no age_us: keep freshness unknown until the next status read.
+                DockCard confirmed = DockCard.read(result.get("card"), requestStartNanos);
                 List<DockCard> updated = new ArrayList<>(cards);
                 updated.removeIf(c -> c.cardId() == id); updated.add(confirmed);
                 updated.sort(Comparator.comparingInt(DockCard::cardId)); cards = List.copyOf(updated);
@@ -416,6 +469,160 @@ public final class DockCoordinator implements AutoCloseable {
         }));
         changed.run();
     }
+    public String resetFeedback() { return resetFeedback; }
+
+    /** Only the RPC knows about other terminals' commands and the server's exact SENT age. */
+    public String resetBlockReason() {
+        if (!authenticated()) return "Cần đăng nhập lại để đặt lại hai thẻ.";
+        if (homeReset != null) {
+            if (homeReset.sending) return "Đang gửi lệnh HOME cho cả hai thẻ.";
+            if ("DONE".equals(homeReset.status)) return "HOME đã hoàn tất; đang đọc lại liên kết.";
+            if (!homeReset.status.isEmpty()) return "Đang chờ dock hoàn tất HOME cho cả hai thẻ.";
+            return ""; // A manual retry must use the original command, even if the snapshot aged.
+        }
+        if (awaitingResetSnapshot) return "Chờ đọc lại liên kết sau khi đặt lại hai thẻ.";
+        if (writesInFlight != 0) return "Chờ thao tác đang gửi đến dock kết thúc.";
+        if (!online) return "Chưa đọc được dock. Kiểm tra Wi-Fi và chờ dữ liệu mới.";
+        long now = nanoTime.getAsLong();
+        for (int id = 1; id <= 2; id++) {
+            DockCard c = card(id);
+            String slot = "Khe " + id + ": ";
+            if (c == null) return slot + "chưa có dữ liệu.";
+            if (!c.fresh(now)) return slot + "cần dữ liệu mới trong vòng 5 giây.";
+            if (!"PRESENT".equals(c.present())) return slot + "chưa xác nhận có thẻ; đặt đúng thẻ vào khe.";
+            if (c.servoBusy()) return slot + "chờ servo đứng yên.";
+            if (!c.servoCalibrated()) return slot + "servo chưa hiệu chuẩn.";
+            if (!"OFF".equals(c.alarm())) return slot + "chưa xác nhận thẻ đã ngừng rung.";
+        }
+        return "";
+    }
+
+    public void resetCards(UUID expected1, UUID expected2) {
+        String blocked = resetBlockReason();
+        if (!blocked.isEmpty()) { resetFeedback = blocked; changed.run(); return; }
+        if (homeReset != null) {
+            if (!Objects.equals(expected1, homeReset.first) || !Objects.equals(expected2, homeReset.second)) {
+                resetFeedback = "CAP đã đổi; không thay CAP của lệnh HOME đang chờ xác nhận.";
+                changed.run(); return;
+            }
+            sendHome(homeReset);
+            return;
+        }
+        if (!Objects.equals(expected1, card(1).activeCapId()) || !Objects.equals(expected2, card(2).activeCapId())) {
+            resetFeedback = "Liên kết CAP đã đổi; kiểm tra lại cả hai khe trước khi đặt lại.";
+            changed.run(); return;
+        }
+        homeReset = new HomeReset(expected1, expected2, cards);
+        // A poll started before this write must not resurrect old links or age after it.
+        ++generation;
+        polling = false;
+        readingObserved.clear();
+        for (Pending p : commands.values()) p.reading = false;
+        sendHome(homeReset);
+    }
+
+    private void sendHome(HomeReset reset) {
+        reset.sending = true;
+        resetFeedback = "Đang gửi lệnh HOME cho cả hai thẻ.";
+        long g = generation;
+        ++writesInFlight;
+        api.resetCards(reset.first, reset.second, reset.id).whenComplete((result, error) -> dispatch.accept(() -> {
+            --writesInFlight;
+            if (!current(g)) return;
+            reset.sending = false;
+            if (homeReset != reset) return;
+            if (error == null && result != null && Set.of("OK", "EXISTING").contains(result.path("code").asText())
+                    && acceptHomeReceipt(reset, result.path("command"))) return;
+            if (!reset.status.isEmpty()) return;
+            Throwable cause = error;
+            while (cause instanceof CompletionException && cause.getCause() != null) cause = cause.getCause();
+            if (cause instanceof ApiException e && e.status() >= 400 && e.status() < 500 && e.status() != 408) {
+                homeReset = null;
+                resetFeedback = "Không thể đặt lại hai thẻ: " + safe(e);
+                reloadAfterHome();
+                return;
+            }
+            resetFeedback = "Chưa xác nhận được lệnh HOME. Có thể thử lại cùng lệnh; chưa gỡ liên kết.";
+            changed.run();
+        }));
+        changed.run();
+    }
+
+    private void readHomeReceipt(HomeReset reset, long g) {
+        if (reset.reading) return;
+        reset.reading = true;
+        api.receipt(reset.id).whenComplete((rows, error) -> dispatch.accept(() -> {
+            if (!current(g) || homeReset != reset) return;
+            reset.reading = false;
+            if (error == null && rows != null && rows.isArray() && rows.size() == 1)
+                acceptHomeReceipt(reset, rows.get(0));
+        }));
+    }
+
+    private boolean acceptHomeReceipt(HomeReset reset, JsonNode row) {
+        String status = row.path("status").asText();
+        if (!reset.id.toString().equals(row.path("command_id").asText())
+                || row.path("card_id").asInt() != 1 || !"HOME".equals(row.path("op").asText())
+                || !row.path("bill_id").isNull() || !STATUSES.contains(status)) return false;
+        if (FINAL_STATUSES.contains(reset.status) || "SENT".equals(reset.status) && "QUEUED".equals(status))
+            return true;
+        if (status.equals(reset.status)) return true;
+        reset.status = status;
+        switch (status) {
+            case "QUEUED" -> resetFeedback = "Đã xếp hàng lệnh HOME; đang chờ dock.";
+            case "SENT" -> resetFeedback = "Dock đã nhận lệnh HOME; đang chờ cả hai servo về vị trí nghỉ.";
+            case "DONE" -> {
+                resetFeedback = "Dock báo HOME hoàn tất; đang đọc lại liên kết của cả hai thẻ.";
+                reloadAfterHome();
+                return true;
+            }
+            default -> {
+                homeReset = null;
+                resetFeedback = "UNKNOWN".equals(status) && "DOCK_HOME_UNCONFIRMED".equals(row.path("reason").asText())
+                        ? "HOME UNKNOWN: chưa xác nhận servo về vị trí xuất phát. Kiểm tra firmware STM32; không cần nạp ESP32."
+                        : "HOME " + status + ": không xác nhận đặt lại thành công. Kiểm tra cả hai khe.";
+                reloadAfterHome();
+                return true;
+            }
+        }
+        changed.run();
+        return true;
+    }
+
+    private void reloadAfterHome() {
+        online = false;
+        awaitingResetSnapshot = true;
+        changed.run();
+        refresh();
+    }
+
+    private void verifyHomeReadback() {
+        DockCard first = card(1), second = card(2);
+        if (first == null || second == null || !readbackMatches(first, homeReset.first)
+                || !readbackMatches(second, homeReset.second)) return;
+        retireOldCommands();
+        homeReset = null;
+        resetFeedback = cleared(first) && cleared(second)
+                ? "Đã đưa cả hai servo về vị trí nghỉ và đọc lại: liên kết hai thẻ đã được gỡ."
+                : "HOME đã hoàn tất; dữ liệu đọc lại cho thấy đã có liên kết CAP mới.";
+    }
+
+    private static boolean readbackMatches(DockCard c, UUID expected) {
+        return cleared(c) || c.activeCapId() != null && !Objects.equals(c.activeCapId(), expected);
+    }
+
+    private static boolean cleared(DockCard c) {
+        return c.billId() == null && c.activeCapId() == null && c.pickedUpCapId() == null && !c.needsCheck();
+    }
+
+    private void retireOldCommands() {
+        for (Pending p : commands.values()) {
+            if (p.reconciled || p.terminal() && !(p.op == CAP && capBlocked(p))) continue;
+            p.resetReleased = true;
+            p.reconciled = true;
+        }
+    }
+
     /** Normal pickup waiting is unbounded; neither DONE nor raw presence proves removal. */
     public String pickupStateForCard(int id) {
         requireCard(id);
@@ -457,6 +664,11 @@ public final class DockCoordinator implements AutoCloseable {
     }
     public CompletableFuture<Void> stop() {
         disposed = true; ++generation;
+        if (homeReset != null) {
+            homeReset.sending = false;
+            homeReset.reading = false;
+        } else resetFeedback = "";
+        awaitingResetSnapshot = false;
         if (timer != null) { timer.shutdownNow(); timer = null; }
         online = false; polling = false; cards = List.of(); confirming.clear();
         readingObserved.clear();

@@ -240,7 +240,7 @@ người dùng xác nhận. Harness tạm đã dọn, không có chế độ dem
 
 ## Dock hai thẻ đơn giản (triển khai local 19/11/2026)
 
-`vn.pos.dock` dùng Auth/HTTPS hiện có của POS, đọc `dock_cards_simple` và
+`vn.pos.dock` dùng Auth/HTTPS hiện có của POS, đọc view `dock_card_status` và bảng
 `dock_commands_simple`, gọi hai RPC typed/JSON phẳng `rpc_dock_simple_submit`
 và `rpc_dock_simple_confirm_card`. Không mở USB dock; thanh toán vẫn
 `p_ma_the=NULL`. Không thay loa/SePay, TFT, discovery hay Android.
@@ -262,8 +262,11 @@ Timeout giữ nguyên UUID/card/op/bill để thử lại; UNKNOWN CAP không c�
 
 Khi chưa thể Cấp/Gọi, lý do và hướng xử lý hiển thị ngay dưới các nút của bill,
 không phải đoán từ nút mờ. Preview thẻ không ghi dữ liệu hoặc đổi lượt chọn.
-Snapshot ở tương lai báo lệch giờ và yêu cầu đồng bộ giờ Windows, không hiển thị
-`0s CŨ` hay nới điều kiện ≤5s. Lỗi thao tác giữ nguyên qua các lần poll; retry chỉ
+Supabase tính tuổi bản cập nhật; Java cộng thời gian trôi từ lúc bắt đầu đọc, không
+so với đồng hồ Windows. Tuổi âm, chưa biết hoặc trên 5 giây đều không cho cấp.
+Triển khai migration tạo view `dock_card_status` trước khi chạy Java mới (xem
+[`supabase/README.md`](../supabase/README.md)); không cần nạp lại firmware.
+Lỗi thao tác giữ nguyên qua các lần poll; retry chỉ
 hiện khi còn lệnh chưa rõ, dùng lại đúng UUID/payload. Các control giữ nguyên node
 qua poll/làm mới đơn để không mất focus bàn phím. Hoàn tất giao món là thao tác
 riêng, không tự Gọi/Dừng/cấp/trả thẻ.
@@ -284,9 +287,19 @@ dialog hiện bill/CAP cũ, yêu cầu đúng thẻ PRESENT, tải OFF, servo ID
 Không dùng xác nhận để vượt hiệu chuẩn; đây không phải bước bắt buộc trong chờ lấy thẻ bình thường. Logout/thoát chỉ ngừng theo dõi.
 Mạng/UART/RF lỗi không xác nhận cơ khí; PD4/hard cap trên thẻ vẫn độc lập.
 
+**Đặt lại dock và hai thẻ**: mở **Đơn đang phục vụ → Kỹ thuật dock**. Đặt đúng
+thẻ 1 và 2 vào khe, kiểm tra Wi-Fi ổn định, cả hai thẻ ngừng rung và servo đứng yên.
+Xem các đơn sắp được gỡ trước khi xác nhận. Giữ tay và vật cản ngoài cơ cấu:
+dock đưa từng servo đã hiệu chuẩn về vị trí xuất phát, sau đó server mới gỡ cả hai
+liên kết khi dock báo hoàn tất. Nếu một khe báo ABSENT, kiểm tra thẻ/công tắc và chờ
+cập nhật. Không ghi đè cảm biến, hủy đơn hay xóa lịch sử. Chỉ cần nâng Java POS và
+STM32 dock, cùng các migration theo [hướng dẫn database](../supabase/README.md).
+Giữ nguyên firmware ESP32 dock và STM8. Nếu STM32 cũ chỉ báo Dừng mà không xác nhận
+đưa servo về vị trí xuất phát, POS không xác nhận reset và vẫn giữ liên kết.
+
 Kiểm tra local hẹp: `mvn -Dtest=DockCoordinatorTest package`.
 Fixture unit `DockCoordinatorTest.Cloud` implement `DockTransport`
-(cards/receipt/submit/confirmCard), inject vào `DockCoordinator(..., Clock)`.
+(cards/receipt/submit/confirmCard/resetCards), inject vào `DockCoordinator(..., LongSupplier)` với thời gian nano đơn điệu.
 UI local dùng backend UART mô phỏng và endpoint HTTPS loopback; không cần Auth
 thật hoặc native COM. Selectors: `#dock-panel`, `#dock-test-call-1/2`,
 `#dock-stop-1/2`, `#dock-confirm-1/2`, `#dock-pickup-1/2`.
