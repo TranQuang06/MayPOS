@@ -38,7 +38,6 @@ class PaymentCoordinatorTest {
             return frame.path("message_id").asText();
         }
         @Override public void acknowledge(ObjectNode fields) { acks.add(fields.deepCopy()); }
-        @Override public void retry(String id) { }
         @Override public void forget(String id) { }
         @Override public void setSessionActive(boolean active) { }
         ObjectNode frame(String type) { return SpeakerProtocol.frame(type, boot); }
@@ -284,7 +283,58 @@ class PaymentCoordinatorTest {
         Rig lost = new Rig(); lost.bank();
         lost.receive(lost.transfer("114", 35000).put("boot_id", UUID.randomUUID().toString()));
         assertEquals(PaymentCoordinator.State.LOST, lost.coordinator.state()); assertTrue(lost.calls.isEmpty());
-        assertThrows(IllegalStateException.class, lost.coordinator::reconcile); assertTrue(lost.coordinator.blocksLeaving());
+        int commands = lost.commands.size();
+        lost.status(lost.coordinator.sessionId(), "WAITING");
+        assertEquals(commands, lost.commands.size()); assertTrue(lost.coordinator.blocksLeaving());
+    }
+
+    @Test void openingTimeoutKeepsTheDraftLockedUntilReadyOrAProvenRejection() {
+        Rig r = new Rig(); r.coordinator.selectMethod(PaymentCoordinator.Method.CHUYEN_KHOAN);
+        r.coordinator.startBankWait();
+        String id = r.commands.getLast().path("message_id").asText();
+        r.coordinator.onSpeaker(new SpeakerService.Timeout(id, "OPEN_WAIT"));
+        r.status(null, "IDLE");
+        assertFalse(r.cart.isEditable());
+        assertFalse(r.coordinator.canCloseWait());
+        r.receive(r.frame("RESULT").put("reply_to", id).put("ok", false).put("code", "NOT_READY"));
+        assertTrue(r.cart.isEditable());
+        assertEquals(new BigDecimal("35000"), r.cart.total());
+        assertFalse(r.coordinator.blocksLeaving());
+    }
+
+    @Test void wifiRecoveryRetriesReadbackBeforeAllowingMoneyOrClosing() {
+        Rig r = new Rig(); r.bank(); String session = r.coordinator.sessionId();
+        r.receive(r.frame("STATUS").put("wifi", false).put("api_ready", false).put("session_state", "WAITING")
+                .put("session_id", session).put("opened_at", OPEN.toString()).put("account_number", ACCOUNT));
+        assertFalse(r.coordinator.canCloseWait());
+        r.status(session, "WAITING");
+        ObjectNode first = r.commands.getLast();
+        assertEquals("SYNC_WAIT", first.path("type").asText());
+        r.coordinator.onSpeaker(new SpeakerService.Timeout(first.path("message_id").asText(), "SYNC_WAIT"));
+        r.status(session, "WAITING");
+        ObjectNode next = r.commands.getLast();
+        assertNotEquals(first.path("message_id"), next.path("message_id"));
+        assertEquals(first.path("session_id"), next.path("session_id"));
+        assertEquals(first.path("opened_at"), next.path("opened_at"));
+        r.receive(r.transfer("119", 35000));
+        r.receive(r.frame("RESULT").put("reply_to", first.path("message_id").asText()).put("ok", true).put("code", "SYNCED"));
+        assertTrue(r.calls.isEmpty());
+        assertFalse(r.coordinator.canCloseWait());
+        r.syncDone();
+        assertEquals(1, r.calls.size());
+        assertEquals(PaymentCoordinator.State.RESERVED, r.coordinator.state());
+    }
+
+    @Test void recoveredIdleCloseCannotDiscardBufferedMoney() {
+        Rig r = new Rig(); r.bank(); r.coordinator.closeWait("CANCEL");
+        Cart.Payment frozen = r.cart.payment();
+        r.coordinator.onSpeaker(new SpeakerService.Link(false, "gap"));
+        r.receive(r.transfer("120", 10000));
+        r.receive(r.closeResult("NONE"));
+        r.status(null, "IDLE");
+        assertEquals(PaymentCoordinator.State.LOST, r.coordinator.state());
+        assertSame(frozen, r.cart.payment());
+        assertTrue(r.coordinator.blocksLeaving());
     }
 
     @Test void aReusedMessageIdWithDifferentTransactionStopsAutomaticMatching() {

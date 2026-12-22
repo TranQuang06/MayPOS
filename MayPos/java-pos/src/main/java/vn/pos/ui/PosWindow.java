@@ -81,7 +81,6 @@ public final class PosWindow implements AutoCloseable {
     private ComboBox<PaymentCoordinator.Method> paymentMethod;
     private Button closeBankWait;
     private Button changeToCash;
-    private Button reconcileBank;
     private UUID refreshedReceipt;
     private final Map<String, Image> images = new HashMap<>();
     private final Set<String> completing = new HashSet<>();
@@ -156,7 +155,6 @@ public final class PosWindow implements AutoCloseable {
         payments = new PaymentCoordinator(cart, new PaymentCoordinator.Speaker() {
             @Override public String command(String type, com.fasterxml.jackson.databind.node.ObjectNode fields) { return speaker.command(type, fields); }
             @Override public void acknowledge(com.fasterxml.jackson.databind.node.ObjectNode fields) { speaker.acknowledge(fields); }
-            @Override public void retry(String id) { speaker.retry(id); }
             @Override public void forget(String id) { speaker.forget(id); }
             @Override public void setSessionActive(boolean active) { speaker.setSessionActive(active); }
         }, payment -> client.pay(payment.confirmation(), payment.lines(), payment.note()),
@@ -320,7 +318,7 @@ public final class PosWindow implements AutoCloseable {
 
     private void navigate(Node view) {
         if (payments.blocksLeaving() && view != salesView) {
-            status.setText("Giữ màn hình bill đang khóa. Đóng phiên rõ trước nhận tiền hoặc xử lý cùng giao dịch sau nhận tiền."); return;
+            status.setText("Đơn đang khóa. Xử lý thanh toán trước."); return;
         }
         if (admin != null && view != adminContent) closeAdmin();
         workspace.getChildren().setAll(view);
@@ -375,7 +373,7 @@ public final class PosWindow implements AutoCloseable {
             }
         });
         total = label("", "bill-total"); total.setId("cart-total");
-        billState = label("Đơn nháp", "bill-state"); billState.setWrapText(true);
+        billState = label("Đơn nháp", "bill-state"); billState.setId("bill-state"); billState.setWrapText(true);
         billState.setMinHeight(Region.USE_PREF_SIZE);
         pay = button("Xác nhận đã nhận tiền", "primary pay-button", this::submitPayment); pay.setId("pay-button");
         newOrder = button("Đơn mới", "primary", () -> attempt(payments::newOrder));
@@ -396,19 +394,17 @@ public final class PosWindow implements AutoCloseable {
             attempt(() -> payments.selectMethod(paymentMethod.getValue()));
             paymentMethod.setValue(payments.method());
         });
-        closeBankWait = button("Đóng phiên và bỏ nháp", "danger-link", () -> attempt(() -> payments.closeWait("CANCEL")));
+        closeBankWait = button("Bỏ đơn nháp", "danger-link", () -> attempt(() -> payments.closeWait("CANCEL")));
         closeBankWait.setId("bank-cancel");
-        changeToCash = button("Đóng phiên để đổi tiền mặt", "secondary", () -> attempt(() -> payments.closeWait("CHANGE_METHOD")));
+        changeToCash = button("Đổi sang tiền mặt", "secondary", () -> attempt(() -> payments.closeWait("CHANGE_METHOD")));
         changeToCash.setId("bank-change-cash");
-        reconcileBank = button("Đối chiếu cùng phiên", "secondary", () -> attempt(payments::reconcile));
-        reconcileBank.setId("bank-reconcile");
         pay.setMaxWidth(Double.MAX_VALUE); newOrder.setMaxWidth(Double.MAX_VALUE);
         billCount = label("0 món", "bill-count");
         HBox billHeading = new HBox(8, label("Đơn hiện tại", "section-title"), billCount);
         billHeading.setAlignment(Pos.CENTER_LEFT); billHeading.getStyleClass().add("bill-header");
         VBox footer = new VBox(8, field("Ghi chú cho bếp", note), new Separator(),
                 label("Tổng thanh toán", "muted"), total, field("Phương thức", paymentMethod), pay,
-                reconcileBank, changeToCash, closeBankWait, newOrder, cancelDraft);
+                changeToCash, closeBankWait, newOrder, cancelDraft);
         footer.getStyleClass().add("bill-footer");
         VBox bill = new VBox(10, billHeading, billState, billScroll, footer);
         bill.getStyleClass().add("bill"); bill.setMinWidth(400); bill.setPrefWidth(400); bill.setMaxWidth(400);
@@ -546,34 +542,22 @@ public final class PosWindow implements AutoCloseable {
         billCount.setText(lines.stream().mapToInt(OrderLine::quantity).sum() + " món");
         note.setDisable(!editable); note.setText(cart.note());
         total.setText(money(cart.state() == Cart.State.PAID ? cart.receipt().total() : cart.total()));
-        billState.getStyleClass().removeAll("paid-state", "warning-state");
-        switch (cart.state()) {
-            case DRAFT -> {
-                billState.setText(payments.method() == PaymentCoordinator.Method.TIEN_MAT ? "Đơn nháp · chưa gửi bếp" : payments.detail());
-                pay.setText(payments.method() == PaymentCoordinator.Method.TIEN_MAT ? "Xác nhận đã nhận tiền" : "Mở phiên chờ chuyển khoản");
-            }
-            case PENDING -> {
-                billState.setText(payments.detail() + "\nGiữ nguyên đơn, không đóng ứng dụng.");
-                pay.setText("Đang lưu thanh toán…"); billState.getStyleClass().add("warning-state");
-            }
-            case UNKNOWN -> {
-                billState.setText(payments.detail() + "\nMã xác nhận: " + cart.payment().confirmation());
-                pay.setText(payments.method() == PaymentCoordinator.Method.TIEN_MAT ? "Thử lại cùng thanh toán" : "Thử lại lưu cùng giao dịch");
-                billState.getStyleClass().add("warning-state");
-            }
-            case PAID -> {
-                billState.setText("Đã thanh toán · " + cart.receipt().code() + "\nĐơn đã gửi bếp. Có thể mở Đơn mới ngay.");
-                pay.setText("Đã thanh toán"); billState.getStyleClass().add("paid-state");
-            }
-        }
-        if (payments.state() == PaymentCoordinator.State.LOST) billState.setText(payments.detail());
-        paymentMethod.setDisable(!editable || payments.isActive()); paymentMethod.setValue(payments.method());
         boolean bank = payments.method() == PaymentCoordinator.Method.CHUYEN_KHOAN;
+        billState.setText(payments.summary());
+        billState.getStyleClass().removeAll("paid-state", "warning-state");
+        if (cart.state() == Cart.State.PAID) billState.getStyleClass().add("paid-state");
+        else if (!editable) billState.getStyleClass().add("warning-state");
+        pay.setText(switch (cart.state()) {
+            case DRAFT -> bank ? "Mở phiên chuyển khoản" : "Xác nhận đã nhận tiền";
+            case PENDING -> "Đang lưu…";
+            case UNKNOWN -> "Thử lưu lại";
+            case PAID -> "Đã thanh toán";
+        });
+        paymentMethod.setDisable(!editable || payments.isActive()); paymentMethod.setValue(payments.method());
         pay.setDisable(cart.isEmpty() || cart.state() == Cart.State.PENDING || cart.state() == Cart.State.PAID
                 || (bank && cart.isEditable() && !payments.canOpenWait()) || (cart.state() == Cart.State.UNKNOWN && !payments.canRetryPayment()));
         showNode(newOrder, cart.state() == Cart.State.PAID);
         showNode(pay, cart.state() != Cart.State.PAID && (!bank || editable || payments.canRetryPayment()));
-        showNode(reconcileBank, payments.isActive() && payments.state() != PaymentCoordinator.State.LOST);
         showNode(closeBankWait, payments.canCloseWait());
         showNode(changeToCash, payments.canCloseWait());
         showNode(cancelDraft, editable);
@@ -677,7 +661,6 @@ public final class PosWindow implements AutoCloseable {
         paymentNotifications();
         if (shell == null || billLines == null) return;
         renderCart();
-        if (status != null) status.setText(payments.detail());
         if (cart.state() == Cart.State.PAID && !cart.receipt().confirmation().equals(refreshedReceipt)) {
             refreshedReceipt = cart.receipt().confirmation(); refreshOrders();
         }
@@ -720,6 +703,7 @@ public final class PosWindow implements AutoCloseable {
         private final Label mapping = label("", "muted");
         private final Label age = label("", "muted");
         private final Label physical = label("", "muted");
+        private final Label availabilityDetails = label("", "muted");
         private final Label identity = label("", "muted");
         private final Label receipt = label("", "muted");
         private final Button call;
@@ -752,7 +736,7 @@ public final class PosWindow implements AutoCloseable {
             receipts.setExpanded(false);
             receipts.setAnimated(false);
             receipts.getStyleClass().add("dock-details");
-            technical = new VBox(8, label("Khe " + id, "field-label"), physical, controls, receipts);
+            technical = new VBox(8, label("Khe " + id, "field-label"), physical, availabilityDetails, controls, receipts);
             technical.setMinWidth(0);
             technical.getStyleClass().add("dock-technical-slot");
             for (Button control : List.of(call, stop, check, retry)) {
@@ -769,7 +753,9 @@ public final class PosWindow implements AutoCloseable {
             else if (c.rfOnline()) SystemView.showStatus(overview, rf, SystemView.Tone.OK, "RF đã kết nối");
             else SystemView.showStatus(overview, rf, SystemView.Tone.DOWN, "Không có phản hồi RF");
             List<String> issues = dock.cardAllocationIssues(id);
-            availability.setText(issues.isEmpty() ? "Sẵn sàng cấp" : "Chưa sẵn sàng · " + issues.getFirst());
+            availability.setText(issues.isEmpty() ? "Sẵn sàng cấp" : "Chưa sẵn sàng");
+            availabilityDetails.setText(String.join("\n", issues));
+            showNode(availabilityDetails, !issues.isEmpty());
             String stateClass = issues.isEmpty() ? "dock-ready" : "dock-blocked";
             if (!availability.getStyleClass().contains(stateClass)) {
                 availability.getStyleClass().removeAll("dock-ready", "dock-blocked");
@@ -846,8 +832,7 @@ public final class PosWindow implements AutoCloseable {
         private UUID lastCap;
         private final Label assignment = label("", "dock-assignment");
         private final Label pickup = label("", "dock-pickup-state");
-        private final Label capReason = label("", "dock-reason");
-        private final Label callReason = label("", "muted");
+        private final Label reason = label("", "dock-reason");
         private final Label actionMessage = label("", "status-message");
         private final Label receipt = label("", "muted");
         private final Button cap;
@@ -864,8 +849,7 @@ public final class PosWindow implements AutoCloseable {
             setMinWidth(0);
             assignment.setId("dock-assignment-" + bill);
             pickup.setId("dock-bill-pickup-" + bill);
-            capReason.setId("dock-cap-reason-" + bill);
-            callReason.setId("dock-call-reason-" + bill);
+            reason.setId("dock-reason-" + bill);
             actionMessage.setId("dock-bill-action-message-" + bill);
             cap = button("Cấp thẻ", "primary", () -> dock.allocate(this.detail));
             cap.setId("dock-cap-" + bill);
@@ -876,7 +860,7 @@ public final class PosWindow implements AutoCloseable {
                 if (c != null) dock.stopCard(c.cardId());
             });
             stop.setId("dock-bill-stop-" + bill);
-            retry = button("Thử lại lệnh · cùng ID", "secondary", () -> dock.retryBill(bill));
+            retry = button("Thử lại lệnh", "secondary", () -> dock.retryBill(bill));
             retry.setId("dock-bill-retry-" + bill);
             FlowPane controls = new FlowPane(8, 8, cap, call, stop, retry);
             for (Button control : List.of(cap, call, stop, retry)) {
@@ -889,7 +873,7 @@ public final class PosWindow implements AutoCloseable {
             receipts.setExpanded(false);
             receipts.setAnimated(false);
             receipts.getStyleClass().add("dock-details");
-            getChildren().addAll(assignment, pickup, controls, capReason, callReason, actionMessage, receipts);
+            getChildren().addAll(assignment, pickup, controls, reason, actionMessage, receipts);
             update();
         }
 
@@ -905,23 +889,20 @@ public final class PosWindow implements AutoCloseable {
                     && lastCap.equals(previous.lastReturnCapId());
             var preview = dock.allocationPreview(detail);
             boolean canCap = preview.cardId() > 0;
-            assignment.setText(c != null ? "Đã gắn thẻ " + c.cardId()
-                    : canCap ? "Thẻ dự kiến: " + preview.cardId() : "Chưa gắn thẻ");
-            pickup.setText(c != null ? dock.pickupStateForCard(c.cardId())
-                    : returned ? "Đã trả thẻ " + lastCard + " · đã giải phóng liên kết"
-                    : "Cấp thẻ sau khi bếp nhận đơn. Hệ thống tự chọn khe an toàn.");
+            assignment.setText(c != null ? "Thẻ " + c.cardId() : returned ? "Đã trả thẻ " + lastCard : "");
+            showNode(assignment, !assignment.getText().isEmpty());
+            pickup.setText(c != null ? dock.pickupStateForCard(c.cardId()) : "");
+            showNode(pickup, !pickup.getText().isEmpty());
             cap.setText(canCap ? "Cấp thẻ " + preview.cardId() : "Cấp thẻ");
             cap.setDisable(!canCap);
-            call.setDisable(!dock.canCall(detail));
+            String callBlock = dock.callBlockReason(detail);
+            call.setDisable(!callBlock.isEmpty());
             stop.setDisable(c == null || !dock.canStop(c.cardId()));
             boolean retryable = dock.canRetryBill(bill);
             retry.setDisable(!retryable);
             showNode(retry, retryable);
-            String reason = preview.message();
-            capReason.setText(reason);
-            showNode(capReason, !canCap && !reason.isBlank());
-            callReason.setText(dock.callBlockReason(detail));
-            showNode(callReason, !callReason.getText().isBlank());
+            reason.setText(c != null ? callBlock : preview.message());
+            showNode(reason, !reason.getText().isEmpty());
             actionMessage.setText(dock.billActionMessage(bill));
             showNode(actionMessage, !actionMessage.getText().isBlank());
             receipt.setText(dock.receiptForBill(bill));
@@ -1591,7 +1572,8 @@ public final class PosWindow implements AutoCloseable {
     private void updateSpeakerConnection() {
         if (systemView != null) systemView.speaker(discovery.status(UartDiscovery.Role.SPEAKER),
                 payments.notificationStatus(), payments.audioReady());
-        if (speakerConfigStatus != null) speakerConfigStatus.setText(speakerDeviceText() + "\n" + payments.detail());
+        if (speakerConfigStatus != null) speakerConfigStatus.setText(speakerDeviceText() + "\n"
+                + (payments.state() == PaymentCoordinator.State.LOST ? payments.detail() : payments.summary()));
     }
 
     private String speakerDeviceText() {

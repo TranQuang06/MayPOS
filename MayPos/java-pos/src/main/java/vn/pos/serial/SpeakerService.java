@@ -27,7 +27,7 @@ public final class SpeakerService implements AutoCloseable {
     public record Link(boolean available, String detail) implements Event { }
     public record Fault(String detail) implements Event { }
     public record Timeout(String messageId, String type) implements Event { }
-    private static final long RETRY_MS = 3000, UNAVAILABLE_MS = 10_000;
+    private static final long RETRY_MS = 3000, RECOVERY_RETRY_MS = 15_000, UNAVAILABLE_MS = 10_000;
     private static final int MAX_PENDING = 32;
     private static final java.util.Set<String> SESSION_STATES = java.util.Set.of("IDLE", "OPENING", "WAITING", "INSUFFICIENT", "RESERVED", "CLOSING", "LOST");
     private final String bootId = UUID.randomUUID().toString();
@@ -88,8 +88,10 @@ public final class SpeakerService implements AutoCloseable {
         byte[] bytes = SpeakerProtocol.encode(frame);
         try { enqueue(() -> {
             if (!target.equals(deviceId)) { Arrays.fill(bytes, (byte) 0); emit(new Timeout(id, type)); return; }
-            if (pending.size() >= MAX_PENDING) { Arrays.fill(bytes, (byte) 0); emit(new Timeout(id, type)); emit(new Fault("Hàng đợi lệnh loa đầy; cần đối chiếu phiên.")); return; }
-            pending.put(id, new Pending(id, type, bytes));
+            Pending command = new Pending(id, type, bytes);
+            // Keep space for the one active payment's OPEN/CLOSE even when diagnostics fill the queue.
+            if (!command.durable() && pending.size() >= MAX_PENDING) { command.erase(); emit(new Timeout(id, type)); return; }
+            pending.put(id, command);
         }); } catch (RuntimeException failure) { Arrays.fill(bytes, (byte) 0); throw failure; }
         return id;
     }
@@ -100,10 +102,6 @@ public final class SpeakerService implements AutoCloseable {
         try { enqueue(() -> { try { if (transport != null && announced && !changedBoot && target.equals(deviceId)) transport.write(bytes); } catch (IOException failure) { disconnect("Lỗi ghi UART loa."); }
             finally { Arrays.fill(bytes, (byte) 0); } }); }
         catch (IllegalStateException unavailable) { Arrays.fill(bytes, (byte) 0); throw unavailable; }
-    }
-    /** Explicit operator reconciliation repeats only the frozen command, never invents a new session. */
-    public void retry(String messageId) {
-        enqueue(() -> { Pending command = pending.get(messageId); if (command != null) { command.sends = 0; command.sentAt = 0; command.timedOut = false; } });
     }
     public void forget(String messageId) {
         if (messageId == null) return;
@@ -158,13 +156,16 @@ public final class SpeakerService implements AutoCloseable {
         var iterator = pending.values().iterator();
         while (iterator.hasNext()) {
             Pending command = iterator.next();
-            if (command.sends > 0 && time - command.sentAt < RETRY_MS) continue;
-            if (command.sends >= 4) {
+            long elapsed = time - command.sentAt;
+            if (command.sends > 0 && elapsed < RETRY_MS) continue;
+            if (command.sends == 4) {
                 if (!command.timedOut) { command.timedOut = true; emit(new Timeout(command.id, command.type)); }
-                if (!command.durable()) { command.erase(); iterator.remove(); }
-                continue;
+                if (!command.durable()) { command.erase(); iterator.remove(); continue; }
+                // Firmware replays the receipt for the same ID and bytes, including a close that already reached IDLE.
+                if (elapsed < RECOVERY_RETRY_MS) continue;
             }
-            transport.write(command.bytes); command.sentAt = time; command.sends++;
+            transport.write(command.bytes); command.sentAt = time;
+            if (command.sends < 4) command.sends++;
         }
     }
     private void received(ObjectNode frame) {
@@ -185,7 +186,10 @@ public final class SpeakerService implements AutoCloseable {
             boolean rejected = type.equals("ERROR") || (type.equals("RESULT") && !frame.path("ok").asBoolean(false));
             boolean finalWait = (type.equals("WAIT_READY") && command.type.equals("OPEN_WAIT"))
                     || (type.equals("WAIT_CLOSED") && command.type.equals("CLOSE_WAIT"));
-            if (command.durable() && (rejected || finalWait)) { command.sends = 4; command.timedOut = true; }
+            if (command.durable() && (rejected || finalWait)) {
+                // Keep replay available until the coordinator consumes the result (the UI queue can overflow).
+                command.sends = 4; command.timedOut = true; command.sentAt = now();
+            }
             if (!command.durable() && (rejected || (type.equals("RESULT") && !pendingResult))) {
                 pending.remove(reply); command.erase();
             }

@@ -128,7 +128,8 @@ class NotificationStateTest {
         ObjectNode close = rig.commands.getLast();
         rig.coordinator.onSpeaker(new SpeakerService.Timeout(close.path("message_id").asText(), "CLOSE_WAIT"));
         state.payment(rig.cart, rig.coordinator); assertEquals(1, sounds());
-        rig.coordinator.reconcile(); state.payment(rig.cart, rig.coordinator); assertEquals(1, sounds());
+        rig.coordinator.onSpeaker(new SpeakerService.Timeout(close.path("message_id").asText(), "CLOSE_WAIT"));
+        state.payment(rig.cart, rig.coordinator); assertEquals(1, sounds());
         rig.receive(rig.frame("WAIT_CLOSED").put("reply_to", close.path("message_id").asText())
                 .put("session_id", rig.coordinator.sessionId()).put("closed_at", NOW.plusSeconds(10).toString()).put("received_state", "NONE"));
         state.payment(rig.cart, rig.coordinator); assertTrue(state.notices().isEmpty());
@@ -150,7 +151,6 @@ class NotificationStateTest {
             ObjectNode frame = frame(type); frame.setAll(fields); commands.add(frame); return frame.path("message_id").asText();
         }
         @Override public void acknowledge(ObjectNode fields) { }
-        @Override public void retry(String id) { }
         @Override public void forget(String id) { }
         @Override public void setSessionActive(boolean active) { }
         ObjectNode frame(String type) { return SpeakerProtocol.frame(type, boot); }

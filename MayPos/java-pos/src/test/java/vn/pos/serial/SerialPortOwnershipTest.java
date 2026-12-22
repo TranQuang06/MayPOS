@@ -54,7 +54,6 @@ class SerialPortOwnershipTest {
         }
         @Override public String command(String type, ObjectNode fields) { return speaker.command(type, fields); }
         @Override public void acknowledge(ObjectNode fields) { speaker.acknowledge(fields); }
-        @Override public void retry(String id) { speaker.retry(id); }
         @Override public void forget(String id) { speaker.forget(id); }
         @Override public void setSessionActive(boolean active) { speaker.setSessionActive(active); }
         @Override public void close() { discovery.close(); speaker.close(); display.close(); }
@@ -158,6 +157,47 @@ class SerialPortOwnershipTest {
             assertEquals(PaymentCoordinator.State.RESERVED, rig.coordinator.state());
             assertEquals("RESERVED", device.last("EVENT_ACK").path("result").asText());
             assertTrue(wrong.business.isEmpty()); assertEquals(1, device.maxOwners);
+        }
+    }
+
+    @Test void openingAndClosingAutomaticallyReplayTheFrozenCommandAfterTimeout() {
+        try (Rig rig = new Rig()) {
+            var device = rig.speaker("USB");
+            rig.ticks(8);
+            rig.coordinator.selectMethod(PaymentCoordinator.Method.CHUYEN_KHOAN);
+            rig.coordinator.startBankWait();
+            rig.ticks(1);
+            ObjectNode opened = device.last("OPEN_WAIT");
+            rig.ticks(1680);
+            assertTrue(rig.events.stream().anyMatch(e -> e instanceof SpeakerService.Timeout timeout && timeout.type().equals("OPEN_WAIT")));
+            assertTrue(device.count("OPEN_WAIT") > 4);
+            assertEquals(opened, device.last("OPEN_WAIT"));
+            device.session = rig.coordinator.sessionId(); device.openedAt = OPENED; device.sessionState = "WAITING";
+            device.emit(device.frame("WAIT_READY").put("reply_to", opened.path("message_id").asText())
+                    .put("session_id", device.session).put("opened_at", OPENED).put("account_number", "000012345678"));
+            rig.ticks(2);
+
+            rig.coordinator.closeWait("CHANGE_METHOD"); rig.ticks(1);
+            ObjectNode close = device.last("CLOSE_WAIT");
+            ObjectNode receipt = device.frame("WAIT_CLOSED").put("reply_to", close.path("message_id").asText())
+                    .put("session_id", device.session).put("closed_at", Instant.parse(OPENED).plusSeconds(1).toString())
+                    .put("received_state", "NONE");
+            device.unplug(); rig.ports.devices.remove("USB"); rig.ticks(2);
+            device.session = null; device.openedAt = null; device.sessionState = "IDLE";
+            rig.ports.devices.put("USB-NEW", device); rig.discovery.rescan(); rig.ticks(1680);
+            assertTrue(rig.events.stream().anyMatch(e -> e instanceof SpeakerService.Timeout timeout && timeout.type().equals("CLOSE_WAIT")));
+            assertTrue(device.count("CLOSE_WAIT") > 4);
+            assertEquals(close, device.last("CLOSE_WAIT"));
+            assertFalse(rig.cart.isEditable(), "IDLE alone is not a close receipt");
+            assertEquals(0, device.count("SYNC_WAIT"), "A closed remote session cannot provide readback");
+            device.emit(receipt); rig.ticks(2);
+            assertEquals(PaymentCoordinator.Method.TIEN_MAT, rig.coordinator.method());
+            assertTrue(rig.cart.isEditable());
+            assertFalse(rig.cart.isEmpty());
+            assertTrue(rig.payments.isEmpty());
+            long count = device.count("CLOSE_WAIT");
+            rig.ticks(1200);
+            assertEquals(count, device.count("CLOSE_WAIT"), "Stop replay once the close is confirmed");
         }
     }
 

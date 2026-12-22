@@ -45,7 +45,7 @@ Mất RPC response: giữ UUID/payload, đọc hoặc gửi lại cùng UUID; kh
 | Đang đóng/đóng chưa rõ | Giữ khóa và phiên; chỉ hủy/đổi phương thức/thoát sau kết quả đóng rõ xác định chưa nhận tiền và đã xử lý sự kiện trước kết quả. Nếu đã nhận kể cả chưa đủ, quay về trạng thái tương ứng, không cho hủy/đổi tiền mặt |
 | Mất phiên do Java/ESP32 restart | Chặn auto cho phiên cũ, yêu cầu kiểm tra thủ công ngoài luồng auto; không có nút xác nhận chuyển khoản thay thế, không tự ghép bản ghi mới nhất vào giỏ mới |
 
-Nút Thoát ứng dụng, đóng Windows và thao tác đổi module/đăng xuất làm mất phiên không được là đường vòng bỏ khóa. Khi đang mở/chờ mà chưa nhận tiền, muốn rời phiên phải đóng rõ; khi có tiền, reserved hoặc unknown thì giữ phiên và chặn thao tác làm mất nó. Mất Wi-Fi/API/UART giữ bill chờ, báo lỗi; reconnect khi cả hai còn phiên phải đối chiếu và đọc bù mọi giao dịch đúng cửa sổ phiên, không chỉ giao dịch mới nhất. Không đủ mốc/phiên để đối chiếu thì dừng auto. Tiền đến muộn sau đóng không tự áp cho bill khác. Không hứa phục hồi durable hoặc exactly-once qua restart.
+Nút Thoát ứng dụng, đóng Windows và thao tác đổi module/đăng xuất làm mất phiên không được là đường vòng bỏ khóa. Chỉ cho đổi phương thức hoặc bỏ nháp sau khi loa xác nhận đã đóng phiên và chưa nhận tiền. Mất Wi-Fi/API/UART giữ nguyên đơn; MyPos tự đối chiếu và đọc bù toàn bộ giao dịch thuộc cùng phiên khi kết nối lại. Không đủ dữ liệu đối chiếu thì giữ khóa và yêu cầu kiểm tra ngân hàng. Tiền đến muộn sau đóng không tự áp cho đơn khác.
 
 ### 2.2. Cấu hình loa và Wi-Fi — hợp đồng đã hiện thực trong mã
 

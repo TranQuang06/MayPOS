@@ -140,45 +140,31 @@ public final class DockCoordinator implements AutoCloseable {
     public record AllocationPreview(int cardId, String message) {}
 
     public AllocationPreview allocationPreview(OrderDetail detail) {
-        List<String> issues = new ArrayList<>();
-        if (!authenticated()) issues.add("Đăng nhập lại đúng tài khoản để cấp thẻ.");
-        if (!online) issues.add("Chưa đọc được dock; kiểm tra mạng và chờ dữ liệu mới.");
-        issues.addAll(billIssues(detail));
-        if (detail != null) {
-            if (detail.progress() != null && detail.progress().receivedAt() == null)
-                issues.add("Chờ bếp nhận đơn trước khi cấp thẻ.");
-            DockCard assigned = cardFor(detail.order().id());
-            if (assigned != null) issues.add("Đơn đã gắn thẻ " + assigned.cardId() + "; không cấp thêm.");
-            Pending pending = commands.get(detail.order().id() + ":CAP");
-            if (capBlocked(pending)) issues.add("UNKNOWN".equals(pending.status())
-                    ? "Chưa rõ kết quả cấp; kiểm tra thẻ hiện tại, không cấp thẻ khác."
-                    : "Lệnh cấp trước chưa được giải quyết; xem phản hồi hoặc thử lại cùng lệnh.");
-        }
+        String reason = billBlockReason(detail);
+        if (!reason.isEmpty()) return new AllocationPreview(0, reason);
+        if (cardFor(detail.order().id()) != null) return new AllocationPreview(0, "Đã gắn thẻ");
+        if (detail.progress().receivedAt() == null) return new AllocationPreview(0, "Chờ bếp nhận");
+        Pending pending = commands.get(detail.order().id() + ":CAP");
+        if (capBlocked(pending)) return new AllocationPreview(0,
+                "UNKNOWN".equals(pending.status()) ? "Kiểm tra thẻ cấp trước" : "Chờ kết quả cấp thẻ");
+        if (!authenticated()) return new AllocationPreview(0, "Cần đăng nhập lại");
+        if (homeReset != null || awaitingResetSnapshot) return new AllocationPreview(0, "Đang đặt lại dock");
+        if (!online) return new AllocationPreview(0, "Mất kết nối dock");
         long now = nanoTime.getAsLong();
-        List<String> first = cardAllocationIssues(1, now), second = cardAllocationIssues(2, now);
-        if (issues.isEmpty()) {
-            int target = next == 1 ? (first.isEmpty() ? 1 : second.isEmpty() ? 2 : 0)
-                    : (second.isEmpty() ? 2 : first.isEmpty() ? 1 : 0);
-            if (target != 0) return new AllocationPreview(target, "Sẵn sàng cấp thẻ " + target + ".");
-        }
-        if (!first.isEmpty()) issues.add("Thẻ 1: " + String.join(" · ", first));
-        if (!second.isEmpty()) issues.add("Thẻ 2: " + String.join(" · ", second));
-        return new AllocationPreview(0, String.join("\n", issues));
+        if (cardAllocationIssues(next, now).isEmpty()) return new AllocationPreview(next, "");
+        int other = next == 1 ? 2 : 1;
+        if (cardAllocationIssues(other, now).isEmpty()) return new AllocationPreview(other, "");
+        return new AllocationPreview(0, "Chưa có thẻ sẵn sàng");
     }
 
-    private static List<String> billIssues(OrderDetail detail) {
-        List<String> issues = new ArrayList<>();
-        if (detail == null) {
-            issues.add("Chọn đơn để thao tác thẻ.");
-            return issues;
-        }
-        if (detail.order().paidAt() == null) issues.add("Đơn chưa thanh toán.");
+    private static String billBlockReason(OrderDetail detail) {
+        if (detail == null) return "Chọn đơn";
+        if (detail.order().paidAt() == null) return "Đơn chưa thanh toán";
         if (detail.order().completedAt() != null || detail.progress() != null && detail.progress().endedAt() != null)
-            issues.add("Đơn đã kết thúc; không thao tác thẻ cho đơn này.");
-        if (!Set.of("DA_THANH_TOAN", "BEP_DA_XONG").contains(detail.order().status()))
-            issues.add("Trạng thái đơn không cho phép thao tác thẻ; tải lại đơn.");
-        if (detail.progress() == null) issues.add("Chưa có tiến trình bếp; tải lại đơn.");
-        return issues;
+            return "Đơn đã kết thúc";
+        if (detail.progress() == null || !Set.of("DA_THANH_TOAN", "BEP_DA_XONG").contains(detail.order().status()))
+            return "Cần tải lại đơn";
+        return "";
     }
 
     public List<String> cardAllocationIssues(int id) {
@@ -225,13 +211,13 @@ public final class DockCoordinator implements AutoCloseable {
         return commands.values().stream().anyMatch(p -> p.card == card && p.op == CAP && capBlocked(p));
     }
     public String callBlockReason(OrderDetail detail) {
-        if (homeReset != null || awaitingResetSnapshot) return "Chờ xác nhận kết quả đặt lại hai thẻ.";
-        if (!authenticated()) return "Đăng nhập lại đúng tài khoản để Gọi.";
-        List<String> issues = billIssues(detail);
-        if (!issues.isEmpty()) return String.join(" ", issues);
+        if (homeReset != null || awaitingResetSnapshot) return "Đang đặt lại dock";
+        if (!authenticated()) return "Cần đăng nhập lại";
+        String reason = billBlockReason(detail);
+        if (!reason.isEmpty()) return reason;
         if (detail.progress().doneAt() == null || !"BEP_DA_XONG".equals(detail.order().status()))
-            return "Chờ bếp làm xong trước khi Gọi.";
-        if (cardFor(detail.order().id()) == null) return "Đơn chưa gắn thẻ; cấp thẻ trước khi Gọi.";
+            return "Chờ bếp làm xong";
+        if (cardFor(detail.order().id()) == null) return "Cần cấp thẻ";
         return "";
     }
     public boolean canCall(OrderDetail detail) { return callBlockReason(detail).isEmpty(); }
@@ -382,20 +368,17 @@ public final class DockCoordinator implements AutoCloseable {
         if (p == null) return "";
         String action = switch (p.op) { case CAP -> "Cấp"; case CALL -> "Gọi"; case STOP -> "Dừng"; };
         String prefix = action + " thẻ " + p.card + ": ";
-        if (p.resetReleased) return prefix + "liên kết đã giải phóng; không gửi lại lệnh cũ.";
-        if (p.op == CAP && p.reconciled) return prefix + "đã trả thẻ · đã giải phóng liên kết.";
-        if (p.sending) return prefix + "đang gửi; chờ xác nhận.";
-        if (!p.failure.isEmpty()) return prefix + p.failure;
+        if (p.resetReleased) return prefix + "đã gỡ liên kết";
+        if (p.op == CAP && p.reconciled) return prefix + "đã trả thẻ";
+        if (p.op == CAP && cardFor(bill) != null && ("DONE".equals(p.status()) || "UNKNOWN".equals(p.status()))) return "";
+        if (p.sending) return prefix + "đang gửi";
+        if (!p.failure.isEmpty()) return prefix + "chưa rõ kết quả";
         return prefix + switch (p.status()) {
-            case "QUEUED" -> "đã nhận lệnh, đang chờ thực hiện.";
-            case "SENT" -> "đã gửi đến dock; chờ kết quả.";
-            case "DONE" -> p.op == CAP
-                    ? "đã hoàn tất chu kỳ servo; xem trạng thái lấy thẻ, chưa xác nhận khách đã lấy."
-                    : "dock báo hoàn tất lệnh.";
-            case "UNKNOWN" -> "chưa rõ kết quả; kiểm tra thẻ, không xem là thành công.";
-            case "FAILED" -> "lệnh thất bại; kiểm tra trạng thái trước thao tác mới.";
-            case "EXPIRED" -> "lệnh hết hạn; kiểm tra trạng thái trước thao tác mới.";
-            default -> "chưa có xác nhận; thử lại giữ nguyên lệnh.";
+            case "QUEUED", "SENT" -> "đang xử lý";
+            case "DONE" -> p.op == CAP ? "chờ cập nhật khe" : "đã xong";
+            case "FAILED" -> "thất bại";
+            case "EXPIRED" -> "hết hạn";
+            default -> "chưa rõ kết quả";
         };
     }
     public void retryBill(String bill) {
@@ -632,11 +615,9 @@ public final class DockCoordinator implements AutoCloseable {
                 .map(p -> p.receipt).filter(Objects::nonNull).findFirst()
                 .orElse(observedReceipts.get(c.activeCapId()));
         String status = receipt == null ? "" : receipt.path("status").asText();
+        if (c.needsCheck() || "UNKNOWN".equals(status)) return "Cần kiểm tra thẻ";
         if (c.pickedUp() && "PRESENT".equals(c.present()))
-            return (c.servoBusy() ? "Đã đặt vào khe · chờ chu kỳ servo kết thúc"
-                    : "Đã đặt vào khe · chờ xác nhận trả")
-                    + (c.needsCheck() || "UNKNOWN".equals(status) ? " · cần kiểm tra" : "");
-        if (c.needsCheck() || "UNKNOWN".equals(status)) return "Cần kiểm tra · chưa rõ kết quả cấp";
+            return c.servoBusy() ? "Chờ servo dừng" : "Chờ xác nhận trả thẻ";
         if ("QUEUED".equals(status) || "SENT".equals(status)) return "Đang cấp";
         if (c.pickedUp()) return "Đã lấy thẻ";
         if ("DONE".equals(status)) return "Chờ lấy thẻ";
@@ -657,7 +638,8 @@ public final class DockCoordinator implements AutoCloseable {
     }
     private static String describe(Pending p) {
         return "Thẻ " + p.card + " · " + p.op + " " + p.id + ": "
-                + (p.receipt == null ? "chưa rõ / chờ receipt" : receiptStatus(p.op, p.status()) + " " + p.receipt.path("reason").asText(""));
+                + (!p.failure.isEmpty() ? p.failure : p.receipt == null ? "chưa rõ / chờ receipt"
+                        : receiptStatus(p.op, p.status()) + " " + p.receipt.path("reason").asText(""));
     }
     private static String receiptStatus(DockTransport.Op op, String status) {
         return op == CAP && "DONE".equals(status) ? "DONE (chỉ hoàn tất chu kỳ servo)" : status;

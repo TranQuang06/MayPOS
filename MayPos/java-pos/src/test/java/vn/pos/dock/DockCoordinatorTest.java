@@ -514,7 +514,8 @@ public class DockCoordinatorTest {
             ObjectNode wrong = JSON.createObjectNode().put("code", "OK");
             wrong.putObject("command").put("command_id", UUID.randomUUID().toString()).put("status", "DONE");
             response.complete(wrong);
-            assertTrue(d.receiptForCard(1).contains("chưa rõ"));
+            assertTrue(d.receiptForCard(1).contains("phản hồi không đúng hợp đồng"));
+            assertFalse(d.receiptForCard(1).contains("DONE"));
             d.retryCard(1); assertEquals(request, c.sent.getLast());
             assertEquals("9223372036854775807", c.receipts.get(request.commandId()).path("command_order").textValue());
             assertTrue(d.receiptForCard(1).contains("QUEUED"));
@@ -609,7 +610,7 @@ public class DockCoordinatorTest {
             assertEquals("Chờ lấy thẻ", d.pickupStateForCard(1)); assertFalse(d.card(1).pickedUp());
             assertEquals("Đã lấy thẻ", d.pickupStateForCard(2)); assertTrue(d.card(2).pickedUp());
             c.row(1).put("picked_up_cap_id", first.toString()).put("present", "PRESENT"); d.refresh();
-            assertEquals("Đã đặt vào khe · chờ xác nhận trả", d.pickupStateForCard(1));
+            assertEquals("Chờ xác nhận trả thẻ", d.pickupStateForCard(1));
             assertEquals(first, d.card(1).pickedUpCapId());
             assertTrue(c.sent.isEmpty()); assertTrue(c.confirmations.isEmpty());
         }
@@ -631,7 +632,7 @@ public class DockCoordinatorTest {
         c.assign(1, UUID.randomUUID(), old, false); c.result(old, "DONE", null);
         c.row(1).put("picked_up_cap_id", old.toString());
         try (DockCoordinator d = coordinator(c)) {
-            d.refresh(); assertEquals("Đã đặt vào khe · chờ xác nhận trả", d.pickupStateForCard(1));
+            d.refresh(); assertEquals("Chờ xác nhận trả thẻ", d.pickupStateForCard(1));
             c.assign(1, UUID.randomUUID(), next, false); c.result(next, "DONE", null);
             d.refresh(); assertEquals("Chờ lấy thẻ", d.pickupStateForCard(1));
             c.row(1).put("picked_up_cap_id", next.toString()); d.refresh();
@@ -654,15 +655,14 @@ public class DockCoordinatorTest {
                 d.refresh();
                 assertTrue(d.card(1).pickedUp(), status);
                 assertFalse(d.card(1).available(0L), status);
-                assertTrue(d.pickupStateForCard(1).startsWith("Đã đặt vào khe · chờ xác nhận trả"), status);
-                assertFalse(d.pickupStateForCard(1).contains("Đã lấy"), status);
+                boolean unknown = "UNKNOWN".equals(status);
+                assertEquals(unknown ? "Cần kiểm tra thẻ" : "Chờ xác nhận trả thẻ", d.pickupStateForCard(1), status);
                 assertEquals(bill.toString(), d.card(1).billId());
                 assertEquals(cap, d.card(1).activeCapId());
                 assertFalse(d.canAllocate(eligible()), status);
                 assertTrue(d.unresolved(), status);
-                if ("UNKNOWN".equals(status)) assertTrue(d.pickupStateForCard(1).contains("cần kiểm tra"));
                 c.row(1).put("servo_busy", true); d.refresh();
-                assertTrue(d.pickupStateForCard(1).startsWith("Đã đặt vào khe · chờ chu kỳ servo kết thúc"), status);
+                assertEquals(unknown ? "Cần kiểm tra thẻ" : "Chờ servo dừng", d.pickupStateForCard(1), status);
                 d.allocate(eligible()); d.refresh();
                 assertEquals(cap, d.card(1).activeCapId());
                 assertTrue(c.sent.isEmpty()); assertTrue(c.confirmations.isEmpty());
@@ -726,7 +726,6 @@ public class DockCoordinatorTest {
                 assertEquals(1, d.allocationPreview(first).cardId());
                 assertTrue(d.canAllocate(first));
                 assertTrue(d.cardAllocationIssues(1).isEmpty());
-                assertFalse(d.allocationPreview(first).message().isBlank());
             }
             d.allocate(order(UUID.randomUUID(), false, true, false, false));
             assertTrue(c.sent.isEmpty()); assertTrue(c.confirmations.isEmpty());
@@ -746,7 +745,7 @@ public class DockCoordinatorTest {
         }
     }
 
-    @Test void blockedPreviewExplainsBusinessAndEveryTargetFaultButMissingCardTwoDoesNotBlockOne() {
+    @Test void blockedPreviewShowsOneReasonAndKeepsDetailedFaultsInDiagnostics() {
         Cloud c = new Cloud(); c.available(1); c.row(1).put("age_us", 6_000_000L); c.rows.remove(1);
         c.row(1).put("present", "ABSENT").put("servo_busy", true).put("servo_calibrated", false)
                 .put("rf_online", false).put("alarm", "ON");
@@ -760,7 +759,7 @@ public class DockCoordinatorTest {
             assertTrue(d.cardAllocationIssues(2).stream().anyMatch(s -> s.contains("Chưa có dữ liệu")));
             var blocked = d.allocationPreview(bill);
             assertEquals(0, blocked.cardId()); assertFalse(d.canAllocate(bill));
-            assertTrue(blocked.message().contains("Thẻ 1:")); assertTrue(blocked.message().contains("Thẻ 2:"));
+            assertEquals("Chưa có thẻ sẵn sàng", blocked.message());
             assertTrue(d.allocationPreview(order(UUID.randomUUID(), false, false, false, false))
                     .message().contains("chưa thanh toán"));
             assertTrue(d.allocationPreview(order(UUID.randomUUID(), true, false, false, false))
@@ -828,7 +827,8 @@ public class DockCoordinatorTest {
             response.completeExceptionally(new ApiException(403, "APP_ROLE_FORBIDDEN",
                     "Tài khoản không có quyền thực hiện thao tác này.", false));
             String failure = d.billActionMessage(bill.order().id());
-            assertTrue(failure.contains("HTTP 403")); assertTrue(failure.contains("không có quyền"));
+            assertTrue(failure.contains("chưa rõ kết quả")); assertFalse(failure.contains("403"));
+            assertTrue(d.receiptForBill(bill.order().id()).contains("HTTP 403"));
             assertFalse(failure.contains(original.commandId().toString()));
             assertEquals("", d.billActionMessage(other.order().id()));
             assertTrue(d.canRetryBill(bill.order().id())); assertTrue(d.canRetryCard(1));
@@ -839,7 +839,7 @@ public class DockCoordinatorTest {
             assertEquals(2, d.allocationPreview(other).cardId());
             assertEquals(1, c.sent.size());
             d.retryBill(bill.order().id()); assertEquals(original, c.sent.getLast());
-            assertFalse(d.billActionMessage(bill.order().id()).contains("HTTP 403"));
+            assertFalse(d.receiptForBill(bill.order().id()).contains("HTTP 403"));
             c.result(original.commandId(), "UNKNOWN", "private-receipt-body"); d.refresh();
             assertFalse(d.canRetryBill(bill.order().id())); assertFalse(d.canRetryCard(1));
             assertTrue(d.billActionMessage(bill.order().id()).contains("chưa rõ"));
@@ -847,7 +847,7 @@ public class DockCoordinatorTest {
             d.retryBill(bill.order().id()); d.allocate(bill);
             assertEquals(2, c.sent.size()); assertEquals(0, d.allocationPreview(bill).cardId());
             c.assign(1, UUID.fromString(bill.order().id()), original.commandId(), true); d.refresh();
-            assertTrue(d.allocationPreview(bill).message().contains("đã gắn thẻ 1"));
+            assertEquals("Đã gắn thẻ", d.allocationPreview(bill).message());
             assertTrue(d.cardAllocationIssues(1).stream().anyMatch(s -> s.contains("cần kiểm tra")));
         }
     }
@@ -862,8 +862,8 @@ public class DockCoordinatorTest {
                 assertFalse(d.canRetryCard(1), status);
                 d.retryBill(bill.order().id()); d.retryCard(1); assertEquals(1, c.sent.size());
                 String feedback = d.billActionMessage(bill.order().id());
-                if ("DONE".equals(status)) assertTrue(feedback.contains("chu kỳ servo"));
-                if ("UNKNOWN".equals(status)) assertTrue(feedback.contains("không xem là thành công"));
+                if ("DONE".equals(status)) assertTrue(feedback.contains("chờ cập nhật khe"));
+                if ("UNKNOWN".equals(status)) assertTrue(feedback.contains("chưa rõ kết quả"));
             }
         }
         Cloud c = new Cloud(); c.available(1); c.timeout = true;
@@ -904,14 +904,15 @@ public class DockCoordinatorTest {
         try (DockCoordinator d = coordinator(c)) {
             d.refresh();
             assertFalse(d.canCall(cooking)); assertTrue(d.callBlockReason(cooking).contains("bếp làm xong"));
-            assertFalse(d.canCall(done)); assertTrue(d.callBlockReason(done).contains("chưa gắn thẻ"));
+            assertFalse(d.canCall(done)); assertEquals("Cần cấp thẻ", d.callBlockReason(done));
             d.allocate(cooking); UUID cap = c.sent.getFirst().commandId();
             c.assign(1, id, cap, false); c.result(cap, "DONE", null); d.refresh();
             assertTrue(d.canCall(done)); assertEquals("", d.callBlockReason(done));
             CompletableFuture<JsonNode> response = new CompletableFuture<>(); c.nextSubmit = response;
             d.call(done); response.completeExceptionally(new ApiException(503, "HTTP_503", "Máy chủ tạm ngừng.", true));
             String failure = d.billActionMessage(id.toString());
-            assertTrue(failure.startsWith("Gọi thẻ 1:")); assertTrue(failure.contains("Máy chủ tạm ngừng."));
+            assertEquals("Gọi thẻ 1: chưa rõ kết quả", failure);
+            assertTrue(d.receiptForBill(id.toString()).contains("Máy chủ tạm ngừng."));
             d.refresh(); d.refresh(); assertEquals(failure, d.billActionMessage(id.toString()));
             assertTrue(d.canRetryBill(id.toString())); c.loggedIn = false;
             assertFalse(d.canRetryBill(id.toString())); assertFalse(d.canRetryCard(1));
@@ -926,8 +927,9 @@ public class DockCoordinatorTest {
             d.refresh(); OrderDetail bill = eligible(); d.allocate(bill);
             c.result(c.sent.getFirst().commandId(), "UNKNOWN", "RESULT_TIMEOUT"); d.refresh();
             response.completeExceptionally(new RuntimeException("late-private-failure"));
-            assertTrue(d.billActionMessage(bill.order().id()).contains("không xem là thành công"));
-            assertFalse(d.billActionMessage(bill.order().id()).contains("mạng/API"));
+            assertTrue(d.billActionMessage(bill.order().id()).contains("chưa rõ kết quả"));
+            assertTrue(d.receiptForBill(bill.order().id()).contains("RESULT_TIMEOUT"));
+            assertFalse(d.receiptForBill(bill.order().id()).contains("mạng/API"));
             assertFalse(d.canRetryBill(bill.order().id())); assertEquals(1, c.sent.size());
         }
     }

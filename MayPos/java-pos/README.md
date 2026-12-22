@@ -64,7 +64,7 @@ Schema và ba tài khoản đã được người dùng setup theo [database REA
 
 Chỉ một bill chờ, nội dung/tổng/UUID khóa trước mở phiên. Không cộng dồn nhiều khoản nhỏ, không dùng tiền dư cho bill sau hoặc tự hoàn. Không yêu cầu mã bill trong chuyển khoản; người dùng chấp nhận rủi ro khoản tiền người khác đủ lớn bị ghép nhầm. Sau nhận tiền kể cả chưa đủ thì không bỏ bill/đổi tiền mặt; trước nhận tiền, hai nút đóng phiên phải nhận kết quả đối chiếu rõ mới cho bỏ nháp/đổi phương thức.
 
-Mất UART/Wi-Fi giữ phiên; Đối chiếu cùng phiên đọc bù baseline ID khi boot/session còn nguyên. Restart/mất RAM chặn auto, không có override giả nhận tiền. RPC chưa rõ chỉ retry cùng UUID/snapshot/transaction, không thu lại; chỉ receipt thành công mới PAID. V1 dùng **ID số mới sau baseline**, không bank-date gate theo lựa chọn người dùng: khoản cũ được SePay đồng bộ trễ thành ID mới có thể bị ghép nhầm. [Root08](../../doc/08_Loa_Chuyen_Khoan.md)/[wire revision 2](../../doc/07_Giao_Tiep_He_Thong.md#125-javaesp32-loa-hợp-đồng-uart-v2-cho-sepay-v1). Khoản đã chuyển ở phiên cũ phải đối chiếu riêng, không mang sang bill mới để thử.
+Mất UART/Wi-Fi giữ nguyên đơn; MyPos tự đọc bù khi kết nối lại nếu loa vẫn giữ đúng phiên. Chỉ khi đã kiểm tra xong và chưa nhận tiền mới hiện **Đổi sang tiền mặt** hoặc **Bỏ đơn nháp**. Nếu loa mất phiên hoặc khởi động lại, kiểm tra ngân hàng thủ công. Nếu chưa rõ đã lưu thanh toán hay chưa, dùng **Thử lưu lại**, không thu tiền lần nữa. V1 dùng **ID số mới sau baseline**: khoản cũ được SePay đồng bộ trễ thành ID mới có thể bị ghép nhầm. [Root08](../../doc/08_Loa_Chuyen_Khoan.md)/[UART v2](../../doc/07_Giao_Tiep_He_Thong.md#125-javaesp32-loa-hợp-đồng-uart-v2-cho-sepay-v1). Không mang khoản chuyển ở phiên cũ sang đơn mới.
 
 Kết quả cutover tại [nhật ký §19](../doc/05_Diem_Mo_Va_Ke_Hoach_Kiem_Chung.md#19-cutover-sepay-v1-và-chính-sách-id-ngày-10112026): **22 tests Java PASS**, board v1/API/audio/UART thật hoạt động; người dùng xác nhận một khoản chuyển mới → loa đọc → Java tự thanh toán → bếp nhận đơn. Chưa có mã đơn/số tiền cho lượt mới, không suy từ khoản cũ. ACK COMMITTED recovery/no-sum/unknown giữ nguyên; chưa đủ proof mọi reconnect/restart/burst/quota hoặc độ trễ.
 
@@ -260,8 +260,8 @@ Không tự Gọi khi bếp xong, không phát lệnh từ poll/Realtime/reconne
 Timeout giữ nguyên UUID/card/op/bill để thử lại; UNKNOWN CAP không cấp lại hoặc
 đổi sang thẻ khác. Chỉ return khớp CAP hoặc xác nhận ngoại lệ mới mở lại khe đó.
 
-Khi chưa thể Cấp/Gọi, lý do và hướng xử lý hiển thị ngay dưới các nút của bill,
-không phải đoán từ nút mờ. Preview thẻ không ghi dữ liệu hoặc đổi lượt chọn.
+Khi chưa thể Cấp/Gọi, mỗi đơn chỉ hiện lý do chính. Mở **Kỹ thuật dock** để xem
+lỗi cụ thể của từng khe. Preview thẻ không ghi dữ liệu hoặc đổi lượt chọn.
 Supabase tính tuổi bản cập nhật; Java cộng thời gian trôi từ lúc bắt đầu đọc, không
 so với đồng hồ Windows. Tuổi âm, chưa biết hoặc trên 5 giây đều không cho cấp.
 Triển khai migration tạo view `dock_card_status` trước khi chạy Java mới (xem
@@ -321,7 +321,7 @@ Chưa apply hosted, provision, flash/reset hay nghiệm thu cơ khí bằng các
 - Đã quan sát ảnh UI ở cửa sổ thường và 1000×850; control/focus bàn phím giữ qua
   polling. Selector bill bổ sung: `#dock-bill-<bill UUID>`, `#dock-cap-<bill UUID>`,
   `#dock-call-<bill UUID>`, `#dock-bill-stop-<bill UUID>`,
-  `#dock-bill-retry-<bill UUID>`, `#dock-cap-reason-<bill UUID>`.
+  `#dock-bill-retry-<bill UUID>`, `#dock-reason-<bill UUID>`.
 - Đây là proof local, không phải nghiệm thu cơ khí/RF thật. Không gọi hosted,
   không mở COM thật, không tạo thanh toán/hoàn tất đơn, không apply SQL hay nạp
   firmware. Khi chạy thật vẫn cần cảm biến PRESENT, servo đã hiệu chuẩn và các

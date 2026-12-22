@@ -66,15 +66,17 @@ final class NotificationState {
         }
         paymentIdentity = identity;
         condition("payment:" + identity, facts.attention(),
-                "Thanh toán/phiên chưa có kết quả an toàn. Giữ nguyên bill, đối chiếu cùng phiên; không thu tiền lại.", "@payment");
-        condition("speaker:" + identity, payments.isActive() && (!facts.available() || !facts.wifi() || !facts.apiReady()),
-                "Loa, Wi-Fi hoặc API gián đoạn trong phiên chờ. Giữ bill; đối chiếu cùng phiên khi kết nối lại.", "@payment");
+                payments.state() == PaymentCoordinator.State.LOST ? "Mất phiên. Kiểm tra ngân hàng."
+                        : "Chưa rõ thanh toán. Không thu lại.", "@payment");
+        condition("speaker:" + identity, payments.isActive() && payments.state() != PaymentCoordinator.State.LOST
+                        && (!facts.available() || !facts.wifi() || !facts.apiReady()),
+                "Mất kết nối loa. MyPos sẽ tự đối chiếu.", "@payment");
         if (facts.received() && facts.transaction() != null && payments.lastAmount() != payments.frozenTotal()) {
             boolean insufficient = payments.lastAmount() < payments.frozenTotal();
             String key = "money:" + facts.transaction();
             if (insufficient) insufficientNotices.add(key);
-            event(key, insufficient ? "Đã nhận khoản chưa đủ bill. Không cộng dồn, không hủy/đổi tiền mặt."
-                    : "Khoản nhận vượt tổng bill. Không dùng tiền dư cho bill sau hoặc tự hoàn.", "@payment", true, true);
+            event(key, insufficient ? "Chưa đủ tiền. Không chuyển bù."
+                    : "Đã nhận dư tiền. Kiểm tra khoản dư.", "@payment", true, true);
         }
         if (cart.state() == Cart.State.PAID && cart.receipt() != null) {
             for (String id : insufficientNotices) dismiss(id);

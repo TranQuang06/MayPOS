@@ -27,7 +27,6 @@ public final class PaymentCoordinator {
         /** Throw only before queue acceptance; uncertain transport failures arrive via onSpeaker with this returned ID retained. */
         String command(String type, ObjectNode fields);
         void acknowledge(ObjectNode fields);
-        void retry(String messageId);
         void forget(String messageId);
         void setSessionActive(boolean active);
     }
@@ -55,8 +54,8 @@ public final class PaymentCoordinator {
     private long frozenTotal, lastAmount;
     private boolean notificationAttention, notificationRpcUnknown;
     private String lastTransactionIdentity;
-    private boolean available, wifi, apiReady, audioReady, receivedMoney, synchronizedSession, rpcPending, orphaned, needsSync, remoteBusy;
-    private String closeReason, detail = "Chọn phương thức thanh toán.";
+    private boolean available, wifi, apiReady, audioReady, receivedMoney, synchronizedSession, rpcPending, orphaned, needsSync, remoteBusy, remoteIdle;
+    private String closeReason, detail = "Đơn nháp";
     private boolean invalidAccountNumber;
     private Seen reserved;
     private ObjectNode reservedFrame, committedFrame;
@@ -75,7 +74,9 @@ public final class PaymentCoordinator {
     public String detail() { return detail; }
     public boolean isActive() { return sessionId != null && state != State.PAID; }
     public boolean blocksLeaving() { return isActive() || rpcPending || cart.state() == Cart.State.UNKNOWN; }
-    public boolean canCloseWait() { return isActive() && !receivedMoney && reserved == null && state != State.CLOSING && state != State.LOST; }
+    public boolean canCloseWait() {
+        return state == State.WAITING && !receivedMoney && synchronizedSession && available && wifi && apiReady;
+    }
     public boolean canRetryPayment() { return state == State.UNKNOWN && !rpcPending && (method == Method.TIEN_MAT || reserved != null); }
     public boolean canOpenWait() { return cart.isEditable() && !cart.isEmpty() && available && wifi && apiReady && !orphaned && !remoteBusy && deviceBoot != null; }
     public boolean canConfigure() { return !isActive() && !orphaned && !remoteBusy; }
@@ -87,6 +88,26 @@ public final class PaymentCoordinator {
                 orphaned || notificationAttention || notificationRpcUnknown || state == State.UNKNOWN || state == State.LOST);
     }
     boolean audioReady() { return available && audioReady; }
+    String summary() {
+        return switch (state) {
+            case DRAFT -> method == Method.TIEN_MAT ? detail
+                    : orphaned ? "Còn phiên cũ. Kiểm tra ngân hàng."
+                    : invalidAccountNumber ? "Sai số tài khoản. Kiểm tra loa."
+                    : !cart.isEmpty() && !canOpenWait() ? "Loa chưa sẵn sàng." : detail;
+            case OPENING -> !available || !wifi || !apiReady ? "Mất kết nối. Chưa chuyển tiền."
+                    : notificationAttention ? "Đang thử mở lại. Chưa chuyển tiền." : "Đang mở phiên…";
+            case WAITING -> !available || !wifi || !apiReady ? "Mất kết nối. Giữ nguyên đơn."
+                    : !synchronizedSession ? "Đang tự đối chiếu…" : "Chờ chuyển khoản";
+            case INSUFFICIENT -> lastAmount > 0 && lastAmount < frozenTotal
+                    ? "Chưa đủ tiền. Không chuyển bù." : "Đã nhận tiền. Đang đối chiếu…";
+            case CLOSING -> !available || !wifi || !apiReady ? "Mất kết nối. Chưa đóng phiên."
+                    : "Đang kiểm tra để đóng phiên…";
+            case RESERVED -> "Đang lưu thanh toán…";
+            case UNKNOWN -> "Chưa rõ thanh toán. Không thu lại.";
+            case PAID -> "Đã thanh toán · " + cart.receipt().code();
+            case LOST -> "Mất phiên. Kiểm tra ngân hàng.";
+        };
+    }
     public String deviceStatus() {
         return "Loa: " + (available ? "UART đã phản hồi" : "UART chưa sẵn sàng")
                 + " · Wi-Fi " + (wifi ? "có" : "không") + " · API " + (apiReady ? "sẵn sàng" : "chưa sẵn sàng")
@@ -97,7 +118,7 @@ public final class PaymentCoordinator {
     }
     public void selectMethod(Method value) {
         if (!cart.isEditable() || isActive()) throw new IllegalStateException("Phương thức đang khóa. Chỉ đổi sau khi đóng phiên rõ chưa nhận tiền.");
-        method = Objects.requireNonNull(value); detail = value == Method.TIEN_MAT ? "Tiền mặt: thu ngân xác nhận đã nhận đủ tiền." : "Mở phiên rồi chờ loa xác nhận sẵn sàng; chưa yêu cầu khách chuyển tiền.";
+        method = Objects.requireNonNull(value); detail = "Đơn nháp";
         changed.run();
     }
     public void startBankWait() {
@@ -108,13 +129,14 @@ public final class PaymentCoordinator {
         cart.beginPayment(); sessionId = UUID.randomUUID().toString(); sessionBoot = deviceBoot;
         openedAt = null; accountNumber = null; receivedMoney = false; lastAmount = 0; reserved = null; reservedFrame = null;
         notificationAttention = false; lastTransactionIdentity = null;
-        synchronizedSession = false; needsSync = false; openCommand = null; closeCommand = null; syncCommand = null; recoveryFrames.clear();
+        synchronizedSession = false; needsSync = false; remoteIdle = false;
+        openCommand = null; closeCommand = null; syncCommand = null; recoveryFrames.clear();
         state = State.OPENING; speaker.setSessionActive(true);
-        detail = "Đang lấy baseline và đồng hồ tin cậy. Chưa yêu cầu khách chuyển tiền.";
+        detail = "Đang mở phiên. Chưa chuyển tiền.";
         try { openCommand = speaker.command("OPEN_WAIT", SpeakerProtocol.fields().put("session_id", sessionId).put("total", frozenTotal)); }
         catch (RuntimeException notEnqueued) {
             cart.releaseUnpaidWait(); state = State.DRAFT; sessionId = null; sessionBoot = null;
-            speaker.setSessionActive(false); detail = "Chưa gửi lệnh mở phiên vào UART. Chưa nhận chuyển khoản; kiểm tra cổng rồi thử lại.";
+            speaker.setSessionActive(false); detail = "Chưa gửi được lệnh. Kiểm tra loa.";
         }
         changed.run();
     }
@@ -131,24 +153,20 @@ public final class PaymentCoordinator {
         if (!canCloseWait() || !(reason.equals("CANCEL") || reason.equals("CHANGE_METHOD")))
             throw new IllegalStateException("Đã nhận tiền hoặc phiên chưa rõ; không được hủy/đổi tiền mặt.");
         State previous = state;
-        closeReason = reason; state = State.CLOSING; detail = "Đang đối chiếu tiền đến trước khi đóng. Chưa được hủy hoặc đổi tiền mặt.";
+        closeReason = reason; state = State.CLOSING; detail = "Đang kiểm tra để đóng phiên…";
         try { closeCommand = speaker.command("CLOSE_WAIT", SpeakerProtocol.fields().put("session_id", sessionId).put("reason", reason)); }
-        catch (RuntimeException notEnqueued) { state = previous; detail = "Chưa gửi được lệnh đóng vào UART. Giữ bill/phiên và thử đóng lại."; }
+        catch (IllegalStateException notEnqueued) {
+            state = previous;
+            throw new IllegalStateException("Chưa gửi được lệnh đóng phiên. Thử lại.", notEnqueued);
+        }
         changed.run();
-    }
-    public void reconcile() {
-        if (!isActive() || state == State.LOST) throw new IllegalStateException("Không còn phiên có thể đối chiếu tự động.");
-        if (state == State.CLOSING && closeCommand != null) speaker.retry(closeCommand);
-        else if (openedAt == null && openCommand != null) speaker.retry(openCommand);
-        else if (available && syncCommand == null) beginSync();
-        detail = "Đang đối chiếu cùng phiên/UUID; không thu tiền lại."; changed.run();
     }
     public void newOrder() {
         if (blocksLeaving()) throw new IllegalStateException("Phiên/tiền đã nhận đang khóa.");
         cart.newOrder(); state = State.DRAFT; sessionId = null; sessionBoot = null; openedAt = null;
         reserved = null; reservedFrame = null; receivedMoney = false; lastAmount = 0; frozenTotal = 0;
         notificationAttention = false; notificationRpcUnknown = false; lastTransactionIdentity = null;
-        detail = "Đã mở đơn nháp mới."; changed.run();
+        detail = "Đơn nháp"; changed.run();
     }
     public void onSpeaker(SpeakerService.Event event) {
         if (event instanceof SpeakerService.Link link) {
@@ -156,21 +174,21 @@ public final class PaymentCoordinator {
             if (!available) {
                 audioReady = false;
                 wifi = false; apiReady = false;
-                if (isActive()) { synchronizedSession = false; needsSync = true; speaker.forget(syncCommand); syncCommand = null; recoveryFrames.clear(); }
-                detail = isActive() ? "UART gián đoạn: giữ khóa bill; reconnect phải đối chiếu cùng boot/phiên." : link.detail();
+                remoteIdle = false;
+                if (isActive() && state != State.LOST) requireReadback();
             }
         } else if (event instanceof SpeakerService.Fault) {
-            if (isActive()) notificationAttention = true;
             if (isActive() && state != State.LOST) {
-                synchronizedSession = false; needsSync = true;
-                speaker.forget(syncCommand); syncCommand = null; recoveryFrames.clear();
-                if (available && openedAt != null) beginSync();
+                remoteIdle = false;
+                notificationAttention = true;
+                requireReadback();
             }
-            detail = "UART mất đồng bộ; chưa tự thanh toán cho tới khi đối chiếu xong.";
         } else if (event instanceof SpeakerService.Timeout timeout) {
-            if (isActive()) notificationAttention = true;
-            if (Objects.equals(timeout.messageId(), syncCommand)) { syncCommand = null; recoveryFrames.clear(); synchronizedSession = false; }
-            detail = "Lệnh loa chưa có kết quả rõ. Giữ phiên; dùng Đối chiếu phiên (không mở phiên mới).";
+            if (isActive() && state != State.LOST) {
+                String id = timeout.messageId();
+                if (id.equals(syncCommand)) requireReadback();
+                if (needsSync || id.equals(openCommand) || id.equals(closeCommand)) notificationAttention = true;
+            }
         } else if (event instanceof SpeakerService.Frame frame) {
             try { onFrame(frame.value()); }
             catch (IllegalArgumentException | DateTimeParseException failure) {
@@ -179,6 +197,10 @@ public final class PaymentCoordinator {
             }
         }
         changed.run();
+    }
+    private void requireReadback() {
+        synchronizedSession = false; needsSync = true;
+        speaker.forget(syncCommand); syncCommand = null; recoveryFrames.clear();
     }
     private void onFrame(ObjectNode frame) {
         String boot = SpeakerProtocol.text(frame, "boot_id");
@@ -198,11 +220,12 @@ public final class PaymentCoordinator {
             transaction(frame); return;
         }
         String reply = SpeakerProtocol.nullableText(frame, "reply_to");
-        if (type.equals("WAIT_READY") && Objects.equals(reply, openCommand)) {
+        if (type.equals("WAIT_READY") && openCommand != null && openCommand.equals(reply)) {
             ready(frame); return;
         }
-        if (type.equals("WAIT_CLOSED") && Objects.equals(reply, closeCommand)) {
-            if (!synchronizedSession && state != State.LOST && (openedAt != null || !recoveryFrames.isEmpty())) {
+        if (type.equals("WAIT_CLOSED") && closeCommand != null && closeCommand.equals(reply)) {
+            if (!synchronizedSession && state != State.LOST && !idleCloseProof(frame)) {
+                if (state == State.LOST) return;
                 if (recoveryFrames.size() >= 256) { lose("Tràn hàng đợi đọc bù. Kiểm tra thủ công."); return; }
                 recoveryFrames.addLast(frame.deepCopy()); return;
             }
@@ -212,21 +235,28 @@ public final class PaymentCoordinator {
             if (type.equals("RESULT") && frame.path("ok").asBoolean(false) && !frame.path("code").asText().equals("PENDING")) {
                 if (state != State.CLOSING) notificationAttention = false;
                 syncCommand = null; synchronizedSession = true; needsSync = false; drainRecovery();
-                if (isActive() && state != State.LOST) detail = waitingDetail();
             } else if (type.equals("ERROR") || !frame.path("ok").asBoolean(false)) {
                 notificationAttention = true;
-                syncCommand = null; recoveryFrames.clear(); synchronizedSession = false;
-                detail = "Đọc bù chưa thành công. Giữ bill; cần đối chiếu lại cùng phiên.";
+                requireReadback();
             }
             return;
         }
-        if ((type.equals("ERROR") || (type.equals("RESULT") && !frame.path("ok").asBoolean(false)))
-                && (Objects.equals(reply, openCommand) || Objects.equals(reply, closeCommand))) {
-            detail = "Loa chưa hoàn tất mở/đóng phiên. Giữ snapshot; đối chiếu cùng phiên, không hủy cục bộ.";
-            if (isActive()) notificationAttention = true;
+        if (reply != null && isActive() && state != State.LOST
+                && (type.equals("ERROR") || (type.equals("RESULT") && !frame.path("ok").asBoolean(false)))) {
+            if (reply.equals(openCommand)) {
+                // These responses reject OPEN before the firmware creates a payment window.
+                switch (frame.path("code").asText()) {
+                    case "NOT_READY", "INVALID_ACCOUNT_NUMBER", "INVALID_TOTAL", "OPEN_REJECTED" -> {
+                        releaseWait();
+                        detail = "Chưa mở phiên. Kiểm tra loa.";
+                    }
+                    default -> lose("Loa không xác nhận mở phiên.");
+                }
+            } else if (reply.equals(closeCommand)) lose("Loa không xác nhận đóng phiên.");
         }
     }
     private void status(ObjectNode frame, String boot) {
+        boolean wasOnline = wifi && apiReady;
         deviceBoot = boot; available = true;
         wifi = frame.path("wifi").asBoolean(false); apiReady = frame.path("api_ready").asBoolean(false); audioReady = frame.path("audio_ready").asBoolean(false);
         invalidAccountNumber = "INVALID_ACCOUNT_NUMBER".equals(frame.path("error").asText());
@@ -237,7 +267,8 @@ public final class PaymentCoordinator {
         if (invalidAccountNumber) apiReady = false;
         String remoteSession = SpeakerProtocol.nullableText(frame, "session_id");
         String remoteState = SpeakerProtocol.text(frame, "session_state");
-        remoteBusy = remoteSession != null || !remoteState.equals("IDLE");
+        remoteIdle = remoteSession == null && remoteState.equals("IDLE");
+        remoteBusy = !remoteIdle;
         if (!isActive()) {
             // A fresh Java process must not adopt an ESP32 session whose snapshot it does not possess.
             boolean committedPeer = remoteSession != null && remoteSession.equals(committedSession) && boot.equals(committedBoot);
@@ -251,17 +282,24 @@ public final class PaymentCoordinator {
         if (remoteState.equals("LOST")) { lose("ESP32 báo mất phiên/không đủ dữ liệu. Kiểm tra thủ công."); return; }
         if (!Objects.equals(remoteSession, sessionId)) {
             // OPEN can be in flight; no session is expected until its first acceptance.
-            if (state == State.OPENING && openedAt == null && remoteSession == null && remoteState.equals("IDLE")) return;
-            // A successful close is accepted ONLY from WAIT_CLOSED, never from an IDLE heartbeat.
-            if (state == State.CLOSING && remoteSession == null) return;
+            if (state == State.OPENING && remoteIdle) return;
+            // IDLE alone cannot close the local bill. A replayed WAIT_CLOSED still has to prove NONE.
+            if (state == State.CLOSING && remoteIdle) {
+                ObjectNode receipt = recoveryFrames.stream()
+                        .filter(candidate -> "WAIT_CLOSED".equals(candidate.path("type").asText()))
+                        .findFirst().orElse(null);
+                if (receipt != null && idleCloseProof(receipt)) closed(receipt);
+                return;
+            }
             lose("Loa không còn giữ đúng phiên. Giữ bill và kiểm tra thủ công."); return;
         }
+        if (wasOnline && (!wifi || !apiReady)) requireReadback();
         if (openedAt == null && !remoteState.equals("OPENING")) {
             String timestamp = SpeakerProtocol.nullableText(frame, "opened_at");
             if (timestamp != null) {
                 openedAt = Instant.parse(timestamp); accountNumber = SpeakerProtocol.accountNumber(frame);
-                speaker.forget(openCommand);
-                if (state == State.OPENING) state = State.WAITING;
+                speaker.forget(openCommand); openCommand = null;
+                state = State.WAITING;
             }
         }
         if (openedAt != null) {
@@ -269,7 +307,7 @@ public final class PaymentCoordinator {
                     || !Objects.equals(accountNumber, SpeakerProtocol.accountNumber(frame))) {
                 lose("Tài khoản/mốc mở phiên bị thay đổi. Kiểm tra thủ công."); return;
             }
-            if (!synchronizedSession && syncCommand == null) beginSync();
+            if (!synchronizedSession && syncCommand == null && wifi && apiReady) beginSync();
         }
     }
     private void ready(ObjectNode frame) {
@@ -278,17 +316,18 @@ public final class PaymentCoordinator {
         String account = SpeakerProtocol.accountNumber(frame);
         if (openedAt != null && (!openedAt.equals(opening) || !Objects.equals(account, accountNumber))) { lose("Mốc mở/tài khoản không khớp. Kiểm tra thủ công."); return; }
         openedAt = opening; accountNumber = account;
-        speaker.forget(openCommand);
-        if (state == State.OPENING) state = State.WAITING;
-        if (needsSync && syncCommand == null) beginSync();
-        else if (syncCommand == null) synchronizedSession = true;
-        if (synchronizedSession && state != State.CLOSING) notificationAttention = false;
-        detail = waitingDetail(); drainRecovery();
+        speaker.forget(openCommand); openCommand = null;
+        state = State.WAITING;
+        if (needsSync) {
+            if (available && wifi && apiReady && syncCommand == null) beginSync();
+        } else synchronizedSession = true;
+        if (synchronizedSession) notificationAttention = false;
+        drainRecovery();
     }
     private void beginSync() {
         synchronizedSession = false; needsSync = true;
         try { syncCommand = speaker.command("SYNC_WAIT", SpeakerProtocol.fields().put("session_id", sessionId).put("opened_at", openedAt.toString())); }
-        catch (IllegalStateException unavailable) { syncCommand = null; detail = "Chưa gửi được đọc bù. Giữ bill và đối chiếu lại."; }
+        catch (IllegalStateException unavailable) { notificationAttention = true; }
     }
     private void drainRecovery() {
         if (!synchronizedSession || state == State.LOST || recoveryFrames.isEmpty()) return;
@@ -338,7 +377,7 @@ public final class PaymentCoordinator {
         lastTransactionIdentity = key;
         if (transaction.amount < frozenTotal) {
             item.result = "INSUFFICIENT"; state = State.INSUFFICIENT;
-            detail = "Đã nhận " + transaction.amount + " đ nhưng chưa đủ. Không cộng dồn; vẫn cần một giao dịch đủ toàn bộ bill. Không hủy/đổi tiền mặt.";
+            detail = "Chưa đủ tiền. Không chuyển bù.";
             ack(frame, item.result); return;
         }
         // Reserve BEFORE dispatch, including before a synchronously completed payment port.
@@ -354,6 +393,15 @@ public final class PaymentCoordinator {
         try { speaker.acknowledge(fields); }
         catch (IllegalStateException unavailable) { detail = "ACK UART chưa gửi được; giữ định danh, duplicate sẽ nhận lại cùng kết quả."; }
     }
+    private boolean idleCloseProof(ObjectNode frame) {
+        if (!remoteIdle || state != State.CLOSING || !"NONE".equals(frame.path("received_state").asText())) return false;
+        if (recoveryFrames.stream().anyMatch(candidate -> "TRANSACTION".equals(candidate.path("type").asText())
+                && sessionId.equals(candidate.path("session_id").asText()))) {
+            lose("Loa báo chưa nhận tiền nhưng còn giao dịch chưa đối chiếu.");
+            return false;
+        }
+        return true;
+    }
     private void closed(ObjectNode frame) {
         if (!isActive() || state == State.LOST || !Objects.equals(SpeakerProtocol.text(frame, "session_id"), sessionId)) return;
         Instant closing = Instant.parse(SpeakerProtocol.text(frame, "closed_at"));
@@ -364,24 +412,27 @@ public final class PaymentCoordinator {
             receivedMoney = true;
             if (reserved == null) {
                 state = State.INSUFFICIENT;
-                detail = "Loa đã nhận tiền; không đóng/hủy/đổi tiền mặt. Đang đọc bù giao dịch.";
+                detail = "Đã nhận tiền. Đang đối chiếu…";
                 if (syncCommand == null) beginSync();
             }
             speaker.forget(closeCommand); closeCommand = null; return;
         }
         if (receivedMoney || reserved != null) { lose("Kết quả đóng mâu thuẫn với tiền đã nhận. Giữ snapshot, kiểm tra thủ công."); return; }
+        releaseWait();
+        if ("CHANGE_METHOD".equals(closeReason)) method = Method.TIEN_MAT;
+        else cart.clearDraft();
+        detail = "Đã đóng phiên. Chưa nhận tiền.";
+    }
+    private void releaseWait() {
         cart.releaseUnpaidWait(); state = State.DRAFT;
-        notificationAttention = false;
+        notificationAttention = false; needsSync = false; remoteIdle = false;
         sessionId = null; sessionBoot = null; openedAt = null; accountNumber = null; synchronizedSession = false;
         speaker.forget(openCommand); speaker.forget(closeCommand); speaker.forget(syncCommand);
         openCommand = null; closeCommand = null; syncCommand = null;
         recoveryFrames.clear(); remoteBusy = false; speaker.setSessionActive(false);
-        if ("CHANGE_METHOD".equals(closeReason)) method = Method.TIEN_MAT;
-        else cart.clearDraft();
-        detail = "Đã đóng phiên rõ, chưa nhận tiền.";
     }
     private void submitRpc() {
-        rpcPending = true; state = State.RESERVED; detail = "Đang lưu thanh toán; giữ nguyên UUID/snapshot, không thu tiền lại."; changed.run();
+        rpcPending = true; state = State.RESERVED; detail = "Đang lưu thanh toán…"; changed.run();
         Cart.Payment frozen = cart.payment();
         CompletionStage<PaymentResult> request;
         try { request = payments.pay(frozen); }
@@ -404,7 +455,7 @@ public final class PaymentCoordinator {
                 }
                 speaker.forget(openCommand); speaker.forget(closeCommand); speaker.forget(syncCommand); syncCommand = null;
                 recoveryFrames.clear(); speaker.setSessionActive(orphaned || remoteBusy);
-                detail = "Đã thanh toán " + result.code() + ". Đơn đã gửi bếp; có thể mở Đơn mới.";
+                detail = "Đã thanh toán · " + result.code();
             } catch (RuntimeException invalid) { failRpc(true); }
         } else {
             Throwable cause = failure;
@@ -421,19 +472,12 @@ public final class PaymentCoordinator {
         cart.paymentFailed(bank || outcomeUnknown);
         state = cart.state() == Cart.State.UNKNOWN ? State.UNKNOWN : State.DRAFT;
         detail = state == State.UNKNOWN
-                ? "Chưa lưu được/chưa rõ commit. Giữ UUID, snapshot và giao dịch; chỉ thử lại cùng thanh toán, không thu tiền lại. Có thể bếp đã nhận đơn."
-                : "Máy chủ từ chối thanh toán; đơn nháp được giữ, kiểm tra đăng nhập/dữ liệu rồi thử lại.";
+                ? "Chưa rõ thanh toán. Không thu lại."
+                : "Không lưu được. Đơn nháp vẫn còn.";
     }
     private void lose(String reason) {
         state = State.LOST; synchronizedSession = false; recoveryFrames.clear();
         speaker.forget(openCommand); speaker.forget(closeCommand); speaker.forget(syncCommand);
         syncCommand = null; detail = reason;
-    }
-    private String waitingDetail() {
-        if (state == State.CLOSING) return "Đang đối chiếu đóng phiên; chưa được bỏ bill/đổi phương thức.";
-        if (state == State.UNKNOWN || state == State.RESERVED) return detail;
-        if (receivedMoney) return "Đã nhận " + (lastAmount > 0 ? lastAmount + " đ" : "tiền")
-                + " nhưng chưa đủ một giao dịch trả toàn bộ bill; không cộng dồn, không hủy/đổi tiền mặt.";
-        return "Đang chờ chuyển khoản · tài khoản " + accountNumber + " · từ " + openedAt + ". Chỉ một giao dịch đủ toàn bộ tổng sẽ tự thanh toán.";
     }
 }
